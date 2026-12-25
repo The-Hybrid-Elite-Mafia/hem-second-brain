@@ -1,6 +1,6 @@
 # Status
 
-**Phase:** 1, notes. Built and tested in Chromium. Waiting for Steven's OK.
+**Phase:** 1, notes. Built and tested in Chromium. On the live site, a PC check of import, Update, quick note, Ctrl+P, problem log and Bin passed. It found one bug, now fixed.
 
 ## What works
 Vault, folders, editing, reading and source views, properties form, links, tags, aliases, search, command palette, quick switcher, templates, quick notes, problem log with tries, Bin, export and import, hotkeys, tabs and panels on the PC.
@@ -20,7 +20,10 @@ In desktop Chromium at phone and PC sizes, on Cloudflare's local server, with si
 - 200% text, tap sizes, contrast, labels, keyboard use
 - 2,000 notes: see the speed test's output
 
+- Words typed right before a reload, a new address or an update are kept, from a backup copy saved at once
+
 ## Not tested
+- A power cut right after typing. The backup copy is not promised to be on the disk yet
 - The real phone and PC: install, icon shapes, storage, speed, swipes
 - The real Samsung keyboard: swipe typing, the mic, picking a note after `[[`, closing Chrome fully
 - Opening the export in the real Obsidian app

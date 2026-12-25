@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { askToKeepData, becomeOnlyCopy, onLeaving, openLink, startOffline, storage } from "../device";
+import { askToKeepData, becomeOnlyCopy, drafts, onLeaving, openLink, startOffline, storage } from "../device";
 import type { EditorHooks } from "../editor/setup";
 import { splitNote, titleOf } from "../vault/note";
 import { headings } from "../vault/scan";
@@ -61,7 +61,7 @@ export class SaveLight {
 
 const light = new SaveLight();
 const vault = new Vault(storage);
-const saver = new Saver((path, text) => vault.write(path, text), light.set);
+const saver = new Saver((path, text) => vault.write(path, text), light.set, 300, 1000, 3000, drafts);
 
 export function App() {
   const [stage, setStage] = useState<"opening" | "waiting" | "failed" | "ready">("opening");
@@ -251,6 +251,12 @@ export function App() {
       await storage.addFiles(starterNotes(today), "starters-1");
       await storage.addFiles(templateFiles(today), "starters-2");
       await vault.load();
+      // Words from a page that closed before its save was done. A copy goes away only after it's really saved.
+      const back = drafts.list();
+      const found = back.filter((d) => vault.entries.get(d.path)?.text !== d.text);
+      if (found.length) await vault.recover(found);
+      for (const d of back) drafts.drop(d.path);
+      if (found.length) setToast({ text: `Got back the last words you typed in ${found.map((d) => titleOf(d.path)).join(", ")}.` });
       const [savedTabs, keys, savedPanels] = await Promise.all([
         storage.getSetting<{ tabs: Tab[]; active: string }>("tabs"),
         storage.getSetting<Record<string, string>>("hotkeys"),
@@ -368,7 +374,11 @@ export function App() {
         {update && (
           <div className="flex items-center justify-between gap-3 bg-card px-4 py-1">
             <span>A new version is ready.</span>
-            <button type="button" className="min-h-12 px-3 font-semibold text-teal" onClick={async () => (await saver.flush()) && update.use()}>
+            <button type="button" className="min-h-12 px-3 font-semibold text-teal" onClick={async () => {
+                // Anything typed from here on has its backup copy, which the new version picks up.
+                if ((await saver.flush()) || saver.safe) update.use();
+                else ui.say("Not updated, because this note isn't saved yet. Free some space on the device and try again.");
+              }}>
               Update
             </button>
           </div>

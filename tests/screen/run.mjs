@@ -2,6 +2,8 @@
 // The phone keyboard is simulated through Chrome's own text-input commands. It is NOT a Samsung keyboard.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
@@ -240,6 +242,108 @@ test("closing right after typing, then opening again", PHONE, async (s) => {
   const h = helpers(page, null);
   assert.equal(await h.body(), `${INTRO}keep this`);
   assert.match(await h.screenText(), /keep this/);
+});
+
+for (const [how, leave] of [
+  ["reload", (p) => p.reload()],
+  ["going to the app's address", (p) => p.goto(URL_)],
+])
+  test(`words typed right before ${how} are kept`, PC, async (s) => {
+    let want = INTRO;
+    for (let i = 0; i < 5; i++) {
+      await s.page.locator(".cm-line").last().click({ position: { x: 2, y: 8 } }); // not on the link, which would open it
+      await s.page.keyboard.press("Control+End");
+      const words = `made up ${i} `;
+      if (i === 2) {
+        await s.page.keyboard.type("[[time");
+        await s.page.locator(".cm-tooltip-autocomplete li").first().waitFor();
+        await s.page.waitForTimeout(120);
+        await s.page.keyboard.press("Enter");
+        want += "[[Timing is off or playing feels late]]";
+      }
+      await s.page.keyboard.insertText(words);
+      want += words;
+      await leave(s.page); // no waiting for "Saved"
+      await s.page.locator("[data-save]").waitFor({ state: "attached" });
+      await s.page.locator(".cm-content").waitFor();
+      assert.equal(await s.body(), want, `round ${i + 1}`);
+      assert.match(await s.screenText(), new RegExp(`made up ${i}`));
+      assert.match(await s.page.title(), /^Keyboard test/);
+    }
+    assert.equal(await s.page.evaluate(() => Object.keys(localStorage).length), 0, "the backup copy is gone once it's saved");
+  });
+
+test("a quick note and a property typed right before a reload are kept", PC, async (s) => {
+  await s.page.getByRole("button", { name: "Properties", exact: true }).click();
+  await click(s, "Add a property");
+  await field(s, "Property name").fill("made up");
+  await click(s, "Add", dialog(s));
+  await dialog(s).waitFor({ state: "detached" });
+  await field(s, "Made up").fill("last value");
+  await s.page.reload();
+  await s.page.locator("[data-save]").waitFor({ state: "attached" });
+  assert.match(await s.stored(), /\nmade_up: last value\n/);
+  await command(s, "Quick note");
+  await s.page.getByRole("textbox", { name: "Quick note" }).waitFor();
+  await s.page.keyboard.insertText("made up idea");
+  await s.page.reload();
+  await s.page.locator("[data-save]").waitFor({ state: "attached" });
+  assert.equal((await allStored(s.page)).filter((f) => f.text.endsWith("\nmade up idea\n")).length, 1);
+});
+
+test("the Update button can't lose words", { ...PC, raw: true, at: "licenses.txt" }, async (s) => {
+  // A small server of its own, so a newer version can appear while the app is open.
+  const dist = new URL("../../dist/", import.meta.url).pathname;
+  const types = { html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml", webmanifest: "application/manifest+json" };
+  let version = "";
+  const server = createServer(async (req, res) => {
+    const path = req.url.split("?")[0] === "/" ? "index.html" : req.url.split("?")[0].slice(1);
+    try {
+      const file = await readFile(dist + path);
+      res.writeHead(200, { "content-type": types[path.split(".").pop()] ?? "application/octet-stream", "cache-control": "no-cache" });
+      res.end(path === "sw.js" ? `${file}\n// ${version}` : file);
+    } catch {
+      res.writeHead(404).end();
+    }
+  }).listen(0);
+  await new Promise((r) => server.once("listening", r));
+  const ctx = await browser.newContext(PC);
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`http://localhost:${server.address().port}/#/Inbox/Keyboard%20test.md`);
+    await page.locator(".cm-content").waitFor();
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    for (version of ["two", "three"]) {
+      await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+      const button = page.getByRole("button", { name: "Update" });
+      await button.waitFor();
+      await page.locator(".cm-line").last().click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.insertText(`before ${version} `);
+      // Keeps typing after the tap, until the page goes away. Remembers what reached the note.
+      await page.evaluate(() => {
+        [...document.querySelectorAll("button")].find((b) => b.textContent === "Update").click();
+        document.querySelector(".cm-content").focus();
+        let n = 0;
+        const type = () => {
+          document.execCommand("insertText", false, `w${n++} `);
+          queueMicrotask(() => sessionStorage.setItem("typed", document.querySelector(".cm-content").innerText.match(/w\d+/g)?.join(" ") ?? ""));
+        };
+        setInterval(type, 5);
+      });
+      await page.waitForEvent("load");
+      await page.locator(".cm-content").waitFor();
+      const typed = await page.evaluate(() => sessionStorage.getItem("typed"));
+      const text = await helpers(page, null).body();
+      console.log(`   Update: ${typed.split(" ").length} words went in after the tap`);
+      assert.ok(text.includes(`before ${version} `), text);
+      assert.equal(text.match(/w\d+/g).join(" "), typed);
+      assert.equal(await button.count(), 0);
+    }
+  } finally {
+    await ctx.close();
+    server.close();
+  }
 });
 
 test("opens and saves with no internet", PHONE, async (s) => {

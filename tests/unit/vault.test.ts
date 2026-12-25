@@ -150,6 +150,40 @@ const vaultOf = async (files: Record<string, string>) => {
   return { store, vault };
 };
 
+describe("backup copies", () => {
+  const setup = (write: (p: string, t: string) => Promise<void>, room = true) => {
+    const copies = new Map<string, string>();
+    const saver = new Saver(write, () => {}, 300, 1000, 3000, { keep: (p, t) => room && !!copies.set(p, t), drop: (p) => void copies.delete(p) });
+    return { copies, saver };
+  };
+  it("is there before anything else happens, and goes away only after the real save", async () => {
+    let done = () => {};
+    const { copies, saver } = setup(() => new Promise((r) => (done = r)));
+    saver.changed("a.md", () => "one");
+    expect(copies.get("a.md")).toBe("one");
+    const flushed = saver.flush();
+    saver.changed("a.md", () => "two");
+    done();
+    await flushed;
+    expect(copies.get("a.md")).toBe("two");
+    const again = saver.flush();
+    done();
+    expect(await again).toBe(true);
+    expect(copies.size).toBe(0);
+  });
+  it("stays when saving fails, and says so when there is no room for it", async () => {
+    const bad = setup(async () => Promise.reject(new Error("disk full")));
+    bad.saver.changed("a.md", () => "one");
+    expect(await bad.saver.flush()).toBe(false);
+    expect(bad.copies.get("a.md")).toBe("one");
+    expect(bad.saver.safe).toBe(true);
+    const none = setup(async () => Promise.reject(new Error("disk full")), false);
+    none.saver.changed("a.md", () => "one");
+    expect(await none.saver.flush()).toBe(false);
+    expect(none.saver.safe).toBe(false);
+  });
+});
+
 describe("properties", () => {
   const head = `---\nid: x1\nodd:   'kept'  # why\ntags:\n  - a/b # one\n  - c\nempty:\nver: "4.10"\nupdated: 2020-01-01T00:00:00\nlinks: ["[[A]]", b]\nlast: |\n  two\n  lines\n---\n`;
   it("changes only the field asked for", () => {
@@ -314,7 +348,8 @@ describe("search", () => {
     expect(fuzzy("home", "Home")).toBeGreaterThan(fuzzy("home", "At home"));
   });
   it("2,000 notes in well under the target", () => {
-    const many = Array.from({ length: 2000 }, (_, i) => at(`N/${i}.md`, `${blankNote(new Date())}# ${i}\n${"made up words about levels ".repeat(60)}\nitem ${i}`));
+    const head = blankNote(new Date()).replace(/nte_\w+/, "nte_same");
+    const many = Array.from({ length: 2000 }, (_, i) => at(`N/${i}.md`, `${head}# ${i}\n${"made up words about levels ".repeat(60)}\nitem ${i}`));
     search(many, "warm up");
     const t = performance.now();
     expect(search(many, "levels item 1999 -nothing")).toHaveLength(1);

@@ -97,6 +97,37 @@ export const storage = {
   },
 };
 
+const DRAFT = "hem-draft:";
+/**
+ * Backup copies of text that isn't in the main storage yet. This storage is small, but it saves at once,
+ * even while the page is closing. The main storage can't do that: a page that goes away takes its unfinished saves with it.
+ */
+export const drafts = {
+  /** False when the copy could not be made. */
+  keep(path: string, text: string) {
+    try {
+      localStorage.setItem(DRAFT + path, text);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  drop(path: string) {
+    try {
+      localStorage.removeItem(DRAFT + path);
+    } catch {
+      // Storage is blocked, so there was no copy either.
+    }
+  },
+  list() {
+    try {
+      return Object.keys(localStorage).filter((k) => k.startsWith(DRAFT)).map((k) => ({ path: k.slice(DRAFT.length), text: localStorage.getItem(k)! }));
+    } catch {
+      return [];
+    }
+  },
+};
+
 export async function storageFacts() {
   const [kept, used] = await Promise.all([navigator.storage?.persisted?.() ?? false, navigator.storage?.estimate?.()]);
   return { kept, usedBytes: used?.usage };

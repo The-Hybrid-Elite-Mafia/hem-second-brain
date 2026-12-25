@@ -88,6 +88,11 @@ export class Vault {
     await this.commit({ write: [{ path, text }] }, false);
   }
 
+  /** Puts back text that was typed but not saved in time. */
+  async recover(files: { path: string; text: string }[]) {
+    await this.commit({ write: files }, true);
+  }
+
   /** From anywhere else, such as a rename or a ticked box. The open editor reloads. */
   async change(path: string, text: string) {
     await this.commit({ write: [{ path, text }] }, true);

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { drafts } from "../device";
 import { localDate, localTime } from "../vault/head";
 import { folderOf, safeName, splitNote, titleOf } from "../vault/note";
 import { blankNote } from "../vault/templates";
@@ -12,7 +13,7 @@ export function Capture() {
   const act = useActions();
   const box = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
-  const note = useRef<{ path?: Promise<string>; head: string }>({ head: "" });
+  const note = useRef<{ path?: Promise<string>; name?: string; head: string }>({ head: "" });
   const latest = useRef("");
 
   // Runs inside the tap that opened this, which is what lets the phone keyboard come up.
@@ -49,8 +50,12 @@ export function Capture() {
       const now = new Date();
       const full = blankNote(now, "");
       note.current.head = splitNote(full).head;
-      note.current.path = ui.vault.create("Inbox", ui.vault.freeName(`Quick note ${localTime(now).replace("T", " ").replaceAll(":", ".")}`), `${full}${value}\n`);
+      const name = ui.vault.freeName(`Quick note ${localTime(now).replace("T", " ").replaceAll(":", ".")}`);
+      note.current.name = `Inbox/${name}.md`;
+      note.current.path = ui.vault.create("Inbox", name, `${full}${value}\n`);
     }
+    // The note itself may not exist yet. The copy is there at once.
+    drafts.keep(note.current.name!, `${note.current.head}\n${value}\n`);
     note.current.path.then(
       (path) => ui.saver.changed(path, () => `${note.current.head}\n${latest.current}\n`),
       (e) => {

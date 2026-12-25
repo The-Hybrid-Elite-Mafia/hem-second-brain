@@ -27,7 +27,12 @@ function offline(): Plugin {
   };
 }
 
+const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8")) as { version: string };
+// Cloudflare gives the commit it is building, so Settings can say exactly which one is live.
+const commit = process.env.WORKERS_CI_COMMIT_SHA?.slice(0, 7);
+
 export default defineConfig({
+  define: { __VERSION__: JSON.stringify(commit ? `${version} (${commit})` : version) },
   plugins: [react(), tailwind(), offline()],
   // Every file stays a file of its own. The security rules don't allow fonts packed inside the CSS.
   build: { assetsInlineLimit: 0, chunkSizeWarningLimit: 1200 },

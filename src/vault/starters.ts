@@ -1,4 +1,4 @@
-import { blankNote } from "./note";
+import { blankNote } from "./templates";
 
 export const FIRST_NOTE = "Inbox/Keyboard test.md";
 
@@ -40,7 +40,7 @@ const CHECKLISTS: [name: string, tag: string, steps: string[]][] = [
   ]],
 ];
 
-/** The first notes on a new device. My Rig and the DAW notes come in phase 1, from private storage. */
+/** The first notes on a new device. Nothing about Steven's own setup is in here, because this code is public. */
 export function starterNotes(now: Date) {
   const lists = CHECKLISTS.map(([name, tag, steps]) => ({
     path: `Workflows/Checklists/${name}.md`,
@@ -48,7 +48,7 @@ export function starterNotes(now: Date) {
   }));
   const home = `# Home\n\n## Checklists\n\n${CHECKLISTS.map(([n]) => `- [[${n}]]`).join("\n")}\n\n## Inbox\n\n- [[Keyboard test]]\n`;
   return [
-    { path: FIRST_NOTE, text: blankNote(now, "# Keyboard test\n\nType under this line. The **Test** button has the list.\n\n") },
+    { path: FIRST_NOTE, text: blankNote(now, "# Keyboard test\n\nType under this line. The list of things to try is in Settings, under Help.\n\n") },
     { path: "Home.md", text: blankNote(now, home) },
     ...lists,
   ];

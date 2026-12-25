@@ -151,3 +151,26 @@ button {
 }
 .cm-editor .cm-completionDetail { margin: 0; font-style: normal; font-size: 0.875rem; color: var(--color-quiet); }
 .cm-editor .cm-completionMatchedText { text-decoration: none; color: var(--color-teal); font-weight: 600; }
+
+.cm-source .cm-scroller {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+}
+
+/* ---- Reading view ---- */
+.reading { font-size: 1.125rem; line-height: 1.6; padding: 0.75rem 0 30vh; overflow-wrap: anywhere; }
+.reading > * + *, .reading li > * + *, .reading blockquote > * + * { margin-top: 0.75em; }
+.reading .cm-h { margin-top: 1em; }
+.reading ul, .reading ol { padding-left: 1.5em; }
+.reading ul { list-style: disc; }
+.reading ol { list-style: decimal; }
+.reading li::marker { color: var(--color-gold); }
+.reading li.task { list-style: none; display: flex; gap: 0.5rem; margin-left: -1.4em; }
+.reading li.task .cm-check { flex: none; margin-top: 0.3em; }
+.reading blockquote { border-left: 3px solid var(--color-gold); padding-left: 12px; }
+.reading pre { background: var(--color-card); border-radius: 8px; padding: 12px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.9em; }
+.reading hr { border-color: var(--color-line); }
+.reading table { border-collapse: collapse; }
+.reading th, .reading td { border: 1px solid var(--color-line); padding: 6px 12px; text-align: left; vertical-align: top; }
+.reading th { background: var(--color-card); font-weight: 600; }
+.reading .sources { border-top: 1px solid var(--color-line); padding-top: 0.75em; margin-top: 2em; font-size: 0.95em; }

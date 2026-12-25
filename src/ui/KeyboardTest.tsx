@@ -1,9 +1,9 @@
-import { ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { copyText, deviceFacts, storage } from "../device";
 import { results, STEPS, type Marks } from "./testResults";
 
-export function KeyboardTest({ onClose }: { onClose: () => void }) {
+export function KeyboardTest() {
   const [marks, setMarks] = useState<Marks>();
   const [copied, setCopied] = useState<"yes" | "no">();
   const [failed, setFailed] = useState(false);
@@ -22,16 +22,9 @@ export function KeyboardTest({ onClose }: { onClose: () => void }) {
   const done = STEPS.filter((_, i) => marks[i]?.mark).length;
 
   return (
-    <aside aria-label="Keyboard test" className="flex min-w-0 flex-1 flex-col bg-panel pc:max-w-md pc:border-l pc:border-line">
-      <div className="flex items-center justify-between border-b border-line pl-4">
-        <h2 className="text-lg font-semibold">
-          Keyboard test <span className="font-normal text-quiet">{done} of {STEPS.length} marked</span>
-        </h2>
-        <button aria-label="Close test list" onClick={onClose} className="grid size-12 place-items-center">
-          <X size={22} aria-hidden />
-        </button>
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <p className="mb-2">{done} of {STEPS.length} marked</p>
         <p className="mb-3 text-quiet">Do each one in the note, then come back and mark it. Look for doubled words, lost letters, a jumping cursor, hidden text, or anything slow.</p>
         <ol className="flex flex-col gap-3">
           {STEPS.map((step, i) => {
@@ -76,6 +69,6 @@ export function KeyboardTest({ onClose }: { onClose: () => void }) {
           {copied === "yes" ? "Copied. Paste it in the chat" : "Copy results"}
         </button>
       </div>
-    </aside>
+    </div>
   );
 }

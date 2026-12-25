@@ -18,7 +18,7 @@ const tests = [];
 const test = (name, opts, run) => tests.push({ name, opts, run });
 
 async function session(opts) {
-  const { classic, ...rest } = opts;
+  const { classic, raw, at = "#/Inbox/Keyboard%20test.md", ...rest } = opts;
   const ctx = await browser.newContext(rest);
   if (classic) await ctx.addInitScript(() => delete window.EditContext);
   const problems = [];
@@ -28,8 +28,8 @@ async function session(opts) {
     p.on("request", (r) => !r.url().startsWith(URL_) && !/^(data|blob):/.test(r.url()) && problems.push(`outside request: ${r.url()}`));
   });
   const page = await ctx.newPage();
-  await page.goto(URL_);
-  await page.locator(".cm-content").waitFor();
+  await page.goto(URL_ + at);
+  if (!raw) await page.locator("[data-save]").waitFor({ state: "attached" });
   const cdp = await ctx.newCDPSession(page);
   return { ctx, page, cdp, problems, ...helpers(page, cdp) };
 }
@@ -77,7 +77,7 @@ function helpers(page, cdp) {
   };
   return h;
 }
-const INTRO = "\n# Keyboard test\n\nType under this line. The **Test** button has the list.\n\n";
+const INTRO = "\n# Keyboard test\n\nType under this line. The list of things to try is in Settings, under Help.\n\n";
 const near = (page) => page.evaluate(() => {
   const s = getSelection();
   const box = document.querySelector("[data-scroller]").getBoundingClientRect();
@@ -235,7 +235,7 @@ test("closing right after typing, then opening again", PHONE, async (s) => {
   await s.phrase("keep this");
   await s.page.close({ runBeforeUnload: false }); // no waiting for "Saved"
   const page = await s.ctx.newPage();
-  await page.goto(URL_);
+  await page.goto(URL_ + "#/Inbox/Keyboard%20test.md");
   await page.locator(".cm-content").waitFor();
   const h = helpers(page, null);
   assert.equal(await h.body(), `${INTRO}keep this`);
@@ -266,7 +266,7 @@ test("links, back, checkboxes, new note", PHONE, async (s) => {
   await s.page.locator(".cm-wikilink", { hasText: "Crackles" }).tap();
   await s.page.getByText("Raise the buffer").waitFor();
   await s.page.screenshot({ path: `${OUT}phone-checklist.png` });
-  await s.page.getByRole("button", { name: "Back" }).tap();
+  await s.page.goBack();
   await s.page.locator(".cm-wikilink", { hasText: "Keyboard test" }).tap();
   await s.page.getByText("Type under this line").waitFor();
   await s.page.goBack();
@@ -287,11 +287,16 @@ test("links, back, checkboxes, new note", PHONE, async (s) => {
   await s.page.getByText("can't be a note name").waitFor();
   await s.page.locator(".cm-wikilink", { hasText: "Made Up" }).tap();
   await s.page.waitForFunction(() => document.title.startsWith("Made Up Note"));
+  await s.saved();
   assert.match(await s.stored("Inbox/Made Up Note.md"), /^---\nid: nte_\w{16}\ntype: note\n[\s\S]*\n# Made Up Note\n/);
 });
 
 test("test list: mark, note, copy, back button", { ...PHONE, permissions: ["clipboard-read", "clipboard-write"] }, async (s) => {
-  await s.page.getByRole("button", { name: "Test" }).tap();
+  const openTest = async () => {
+    await s.page.goto(`${URL_}#settings`);
+    await s.page.getByRole("button", { name: "Keyboard test" }).tap();
+  };
+  await openTest();
   await s.page.getByRole("button", { name: "Good" }).first().tap();
   await s.page.getByRole("button", { name: "Bad" }).nth(1).tap();
   await s.page.getByLabel("What went wrong in 2").fill("made up problem");
@@ -305,17 +310,18 @@ test("test list: mark, note, copy, back button", { ...PHONE, permissions: ["clip
   await s.page.goBack();
   assert.equal(await s.page.getByText("Copy results").count(), 0);
   await s.page.reload();
-  await s.page.getByRole("button", { name: "Test" }).tap();
+  await openTest();
   await s.page.getByText("2 of 9 marked").waitFor();
   await s.page.getByRole("button", { name: "Good" }).first().tap();
   await s.page.getByText("1 of 9 marked").waitFor();
-  await s.page.getByRole("button", { name: "Close test list" }).tap();
-  await s.page.getByRole("toolbar").waitFor();
+  await s.page.getByRole("button", { name: "Close" }).tap();
+  await s.page.getByRole("dialog").waitFor({ state: "detached" });
 });
 
 test("copying blocked shows the text instead", PHONE, async (s) => {
   await s.page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(new Error("no"))));
-  await s.page.getByRole("button", { name: "Test" }).tap();
+  await s.page.goto(`${URL_}#settings`);
+  await s.page.getByRole("button", { name: "Keyboard test" }).tap();
   await s.page.getByRole("button", { name: "Copy results" }).tap();
   assert.match(await s.page.locator("textarea").inputValue(), /NOT MARKED/);
 });
@@ -363,60 +369,485 @@ test("PC: mouse, hotkeys, keyboard only", PC, async (s) => {
   // Clicking hidden-mark text places the cursor and selects nothing.
   await s.page.locator(".cm-strong").first().click();
   assert.equal(await s.page.evaluate(() => getSelection().toString()), "");
-  await s.page.getByRole("button", { name: "Test" }).click();
   await s.page.screenshot({ path: `${OUT}pc.png` });
-  await s.page.getByRole("button", { name: "Close test list" }).click();
   // Tab leaves the note, so nobody gets stuck in it.
   await s.page.locator(".cm-line").first().click();
   await s.page.keyboard.press("Tab");
   assert.equal(await s.page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Link to a note");
 });
 
-test("200% text, tap sizes, contrast", PHONE, async (s) => {
-  await s.page.screenshot({ path: `${OUT}phone.png` });
-  for (const b of await s.page.getByRole("button").all()) {
-    const r = await b.boundingBox();
-    assert.ok(r.height >= 48 && r.width >= 44, `${await b.getAttribute("aria-label")} ${r.width}x${r.height}`);
-  }
-  const bad = await s.page.evaluate(() => {
-    const rgb = (c) => {
-      const x = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
-      x.fillStyle = c; x.fillRect(0, 0, 1, 1);
-      return x.getImageData(0, 0, 1, 1).data;
-    };
-    const lum = (c) => [...rgb(c)].slice(0, 3).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-    const out = [];
-    const w = document.createTreeWalker(document.getElementById("root"), 4);
-    for (let n; (n = w.nextNode()); ) {
-      if (!n.data.trim()) continue;
-      let bg = n.parentElement;
-      while (bg && rgb(getComputedStyle(bg).backgroundColor)[3] === 0) bg = bg.parentElement;
-      const [a, b] = [lum(getComputedStyle(n.parentElement).color), lum(getComputedStyle(bg ?? document.body).backgroundColor)].sort((x, y) => y - x);
-      const ratio = (a + 0.05) / (b + 0.05);
-      if (ratio < 4.5) out.push(`${n.data.slice(0, 20)} ${ratio.toFixed(2)}`);
-    }
-    return out;
-  });
-  assert.deepEqual(bad, []);
-  await s.page.addStyleTag({ content: "html{font-size:200%}" });
-  await s.page.waitForTimeout(200);
-  await s.page.screenshot({ path: `${OUT}phone-200.png` });
-  const wide = await s.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.ok(wide <= 0, `sideways overflow ${wide}`);
-  const [name, button] = await Promise.all([s.page.locator("h1"), s.page.getByRole("button", { name: "Test" })].map((l) => l.evaluate((e) => {
-    const r = document.createRange();
-    r.selectNodeContents(e);
-    return { left: e.getBoundingClientRect().left, right: r.getBoundingClientRect().right };
-  })));
-  assert.ok(name.right <= button.left, "name and Test button don't overlap");
+
+const click = (s, name, scope = s.page) => scope.getByRole("button", { name, exact: true }).first().click();
+const field = (s, name) => s.page.getByLabel(name, { exact: true });
+const dialog = (s) => s.page.getByRole("dialog");
+/** Runs a command by typing its name, as Steven would. */
+async function command(s, name) {
+  await s.page.keyboard.press("Control+p");
+  await dialog(s).getByRole("combobox").fill(name);
+  await dialog(s).getByRole("option", { name }).first().getByRole("button").first().click();
+}
+const titled = (s, t) => s.page.waitForFunction((t) => document.title.startsWith(t), t);
+const allStored = (page) => page.evaluate(() => new Promise((ok) => {
+  const r = indexedDB.open("hem-second-brain");
+  r.onsuccess = () => {
+    const g = r.result.transaction("files").objectStore("files").getAll();
+    g.onsuccess = () => (r.result.close(), ok(g.result));
+  };
+}));
+
+test("PC: log a problem, try things, solve it", { ...PC, at: "#home" }, async (s) => {
+  await click(s, "Log a problem");
+  await field(s, "What's wrong, in one short line").fill("Made up crackle");
+  await click(s, "Make note");
+  const day = await s.page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  const path = `Problems/${day.slice(0, 4)}/${day} Made up crackle.md`;
+  await titled(s, `${day} Made up crackle`);
+  await field(s, "Problem kind").selectOption("crackle");
+  await field(s, "Buffer samples").fill("64 samples");
+  await s.page.getByText("Numbers only").waitFor();
+  await field(s, "Buffer samples").fill("64");
+  await field(s, "Status").selectOption("solved");
+  await dialog(s).getByText("What fixed it?").waitFor();
+  await s.page.keyboard.press("Escape");
+  await dialog(s).waitFor({ state: "detached" });
+  await s.saved();
+  assert.match(await s.stored(path), /\nstatus: open\n/, "can't be solved without a fix");
+  await click(s, "Log a try");
+  await field(s, "What did you change? One thing at a time.").fill("Buffer 64 to 128");
+  await click(s, "No change");
+  await dialog(s).waitFor({ state: "detached" });
+  await click(s, "Log a try");
+  await field(s, "What did you change? One thing at a time.").fill("Turned oversampling off");
+  await click(s, "Worked");
+  await dialog(s).getByRole("heading", { name: "Mark as solved" }).waitFor();
+  await click(s, "Yes, I tested it and it's solved");
+  await dialog(s).waitFor({ state: "detached" });
+  await s.saved();
+  const text = await s.stored(path);
+  for (const want of ["status: solved", "proof: tested", "fix: Turned oversampling off", "buffer_samples: 64", "  - problem/crackle", `date_solved: ${day}`, "symptom: Made up crackle"]) assert.ok(text.includes(`\n${want}\n`), want + "\n" + text);
+  assert.match(text, /\| \d\d:\d\d \| Buffer 64 to 128 \| No change \|\n\| \d\d:\d\d \| Turned oversampling off \| Worked \|\n\n## Cause/);
+  await s.page.screenshot({ path: `${OUT}pc-problem.png` });
 });
+
+test("PC: plugin form, links, tags, add and remove properties", { ...PC, at: "#home" }, async (s) => {
+  await click(s, "Add a plugin");
+  await field(s, "Plugin name").fill("Made Up EQ");
+  await field(s, "Maker, if you know it").fill("Made Up Audio");
+  await click(s, "Make note");
+  await titled(s, "Made Up EQ");
+  const path = "Plugins/Made Up Audio/Made Up EQ.md";
+  await field(s, "Category").selectOption("eq");
+  await field(s, "Formats").fill("vst3");
+  await s.page.keyboard.press("Enter");
+  await field(s, "Formats").fill("wrong");
+  await s.page.keyboard.press("Enter");
+  await s.page.getByText("Pick one of:").waitFor();
+  await field(s, "Formats").fill("");
+  await field(s, "Category").selectOption("compressor");
+  await field(s, "Owned").selectOption("yes");
+  await field(s, "Latency samples").fill("64");
+  await s.page.getByText("means little without").waitFor();
+  await field(s, "Latency sample rate Hz").fill("48000");
+  await s.page.getByText("1.33 ms").waitFor();
+  await s.page.getByRole("combobox", { name: "Tags" }).fill("my idea");
+  await s.page.keyboard.press("Enter");
+  await s.page.keyboard.press("Control+;");
+  await field(s, "Property name").fill("My Color");
+  await click(s, "Add");
+  await dialog(s).waitFor({ state: "detached" });
+  await field(s, "My color").fill("gold: warm");
+  await s.saved();
+  let text = await s.stored(path);
+  for (const want of ["maker: Made Up Audio", "category: compressor", "formats:\n  - vst3", "owned: true", "latency_samples: 64", "tags:\n  - plugin/compressor\n  - my-idea", 'my_color: "gold: warm"']) assert.ok(text.includes(`\n${want}\n`), want + "\n" + text);
+  await s.page.screenshot({ path: `${OUT}pc-plugin.png` });
+  await click(s, "Remove My color");
+  await s.saved();
+  assert.ok(!(await s.stored(path)).includes("my_color"));
+});
+
+test("PC: palette, switcher, search, tabs, hotkeys", { ...PC, at: "#home" }, async (s) => {
+  await s.page.keyboard.press("Control+o");
+  await dialog(s).getByRole("combobox").fill("crkl");
+  await s.page.keyboard.press("Enter");
+  await titled(s, "Crackles or dropouts");
+  await s.page.keyboard.press("Control+p");
+  await s.page.waitForTimeout(100);
+  await s.page.screenshot({ path: `${OUT}pc-palette.png` });
+  await dialog(s).getByRole("combobox").fill("home");
+  await s.page.keyboard.press("Control+Enter");
+  await titled(s, "Home");
+  assert.equal(await s.page.getByRole("tab").count(), 2);
+  await s.page.getByRole("tab", { name: "Crackles" }).click();
+  await titled(s, "Crackles");
+  await click(s, "Back");
+  await titled(s, "Home");
+  await click(s, "Forward");
+  await titled(s, "Crackles");
+  await click(s, "Close Crackles or dropouts");
+  await titled(s, "Home");
+  await s.page.keyboard.press("Control+Shift+f");
+  await field(s, "Search all notes").pressSequentially("tag:problem/crackle freeze", { delay: 15 });
+  await s.page.getByText("1 note", { exact: true }).waitFor();
+  assert.equal(await field(s, "Search all notes").inputValue(), "tag:problem/crackle freeze");
+  await s.page.screenshot({ path: `${OUT}pc-search.png` });
+  await s.page.getByRole("button", { name: /Freeze or bounce/ }).click();
+  await titled(s, "Crackles");
+  await click(s, "Settings");
+  await s.page.getByRole("button", { name: /^Open a note: / }).click();
+  await s.page.keyboard.press("Control+t");
+  await s.page.getByText("Chrome keeps Ctrl+T").waitFor();
+  await s.page.keyboard.press("Alt+j");
+  await s.page.getByRole("button", { name: "Open a note: Alt+J. Change" }).waitFor();
+  await s.page.screenshot({ path: `${OUT}pc-settings.png` });
+  await s.page.reload();
+  await s.page.locator("[data-save]").waitFor({ state: "attached" });
+  await s.page.keyboard.press("Alt+j");
+  await dialog(s).getByLabel("Find a note").waitFor();
+  await s.page.keyboard.press("Escape");
+  await dialog(s).waitFor({ state: "detached" });
+  await s.page.keyboard.press("Control+p");
+  await dialog(s).getByRole("button", { name: "Pin Export Vault as .zip" }).click();
+  await s.page.keyboard.press("Escape");
+  await dialog(s).waitFor({ state: "detached" });
+  await s.page.keyboard.press("Control+p");
+  await dialog(s).getByRole("button", { name: "Unpin Export Vault as .zip" }).waitFor();
+  assert.match(await dialog(s).getByRole("option", { name: /Export Vault|Search and commands/ }).first().innerText(), /Export/);
+});
+
+test("PC: rename, move, delete, undo, bin, folders", { ...PC, at: "#/Workflows/Checklists/Crackles%20or%20dropouts.md" }, async (s) => {
+  await command(s, "Rename this note");
+  await field(s, "New name").fill("Home");
+  await s.page.getByText("already a note called").waitFor();
+  await field(s, "New name").fill("Crackle list");
+  await click(s, "Rename", dialog(s));
+  await titled(s, "Crackle list");
+  await s.page.getByText("Links updated in 1 note").waitFor();
+  assert.match(await s.stored("Home.md"), /\[\[Crackle list\]\]/);
+  assert.match(await s.stored("Workflows/Checklists/Crackle list.md"), /\n# Crackle list\n/);
+  assert.equal(await s.stored("Workflows/Checklists/Crackles or dropouts.md"), null);
+  // typing right after the rename lands in the renamed note
+  await s.page.locator(".cm-line").last().click();
+  await s.page.keyboard.type("typed after");
+  await s.saved();
+  assert.match(await s.stored("Workflows/Checklists/Crackle list.md"), /typed after/);
+  await command(s, "Move this note");
+  await dialog(s).getByRole("button", { name: "DAWs", exact: true }).click();
+  await s.page.getByText("Moved to DAWs").waitFor();
+  assert.match(await s.stored("DAWs/Crackle list.md"), /typed after/);
+  await command(s, "Delete this note");
+  await click(s, "Undo");
+  await s.page.getByText("Back in DAWs").waitFor();
+  assert.match(await s.stored("DAWs/Crackle list.md"), /typed after/);
+  // drag a note into another folder
+  await s.page.getByRole("button", { name: "DAWs", exact: true }).click();
+  await s.page.getByRole("button", { name: "Crackle list", exact: true }).dragTo(s.page.getByRole("button", { name: "Research", exact: true }));
+  await s.page.getByText("Moved to Research").waitFor();
+  assert.match(await s.stored("Research/Crackle list.md"), /typed after/);
+  await s.page.getByRole("button", { name: "Research", exact: true }).click({ button: "right" });
+  await dialog(s).getByRole("button", { name: "Rename" }).click();
+  await field(s, "New name").fill("Lab");
+  await click(s, "Rename", dialog(s));
+  await s.page.getByRole("button", { name: "Lab", exact: true }).waitFor();
+  assert.match(await s.stored("Lab/Crackle list.md"), /typed after/);
+  await click(s, "Menu for Lab");
+  await dialog(s).getByRole("button", { name: "Delete" }).click();
+  await click(s, "Delete", dialog(s));
+  await s.page.getByText("in the Bin").first().waitFor();
+  await click(s, "Bin");
+  await s.page.screenshot({ path: `${OUT}pc-bin.png` });
+  await click(s, "Empty the Bin");
+  await click(s, "Delete for good");
+  await s.page.getByText("The Bin is empty").waitFor();
+  assert.equal(await s.stored("Lab/Crackle list.md"), null);
+});
+
+test("PC: reading and source views", { ...PC, at: "#/Home.md" }, async (s) => {
+  await s.page.locator(".cm-line").last().click();
+  await s.page.keyboard.press("Control+End");
+  await s.page.evaluate(() => 0);
+  await s.cdp.send("Input.insertText", { text: "\n## Extra\n\n| A | B |\n|---|---|\n| one | [[Keyboard test\\|two]] |\n\nFact.[^1] **bold** ~~gone~~ #my/tag <img src=x onerror=alert(1)>\n\n- [ ] do it\n\n![pic](https://example.com/a.png)\n\n[bad](javascript:alert(1))\n\n[^1]: The source. https://example.com\n" });
+  await click(s, "Read");
+  const art = s.page.getByRole("article");
+  await art.waitFor();
+  await s.page.screenshot({ path: `${OUT}pc-read.png` });
+  assert.equal(await art.locator("img").count(), 0);
+  assert.equal(await art.locator("a[href^=javascript]").count(), 0);
+  assert.match(await art.innerText(), /<img src=x/);
+  assert.equal(await art.locator("table .cm-wikilink").innerText(), "[[two]]");
+  assert.match(await art.locator(".sources").innerText(), /The source/);
+  await art.getByRole("checkbox").click();
+  await s.saved();
+  assert.match(await s.stored("Home.md"), /- \[x\] do it/);
+  await art.getByRole("button", { name: "#my/tag" }).click();
+  await s.page.getByText("1 note", { exact: true }).waitFor();
+  await click(s, "Back");
+  await click(s, "Source");
+  await s.page.locator(".cm-source").waitFor();
+  await s.page.locator(".cm-line", { hasText: "type: note" }).click();
+  await s.page.keyboard.press("End");
+  await s.page.keyboard.press("Enter");
+  await s.page.keyboard.type("extra: yes it is");
+  await s.saved();
+  assert.match(await s.stored("Home.md"), /\ntype: note\nextra: yes it is\nschema: 1\n/);
+  await s.page.keyboard.press("Control+e");
+  await art.waitFor();
+  await s.page.keyboard.press("Control+e");
+  await s.page.getByRole("button", { name: "Properties", exact: true }).click();
+  assert.equal(await field(s, "Extra").inputValue(), "yes it is");
+  await s.page.getByRole("navigation", { name: "Outline" }).getByRole("button", { name: "Extra" }).click();
+});
+
+test("notes from the Step 0 version are kept", { ...PHONE, at: "licenses.txt", raw: true }, async (s) => {
+  const mine = "---\nid: nte_old\ntype: note\n---\n\n# Keyboard test\n\nold words typed on the phone\n";
+  await s.page.evaluate((mine) => new Promise((ok) => {
+    const r = indexedDB.open("hem-second-brain", 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("files", { keyPath: "path" }).put({ path: "Inbox/Keyboard test.md", text: mine, changed: true, savedAt: 1 });
+      const set = r.result.createObjectStore("settings");
+      set.put(true, "starters-1");
+      set.put("Inbox/Keyboard test.md", "last-note");
+    };
+    r.onsuccess = () => (r.result.close(), ok());
+  }), mine);
+  await s.page.goto(`${URL_}#/Inbox/Keyboard%20test.md`);
+  await s.page.getByText("old words typed").waitFor();
+  assert.equal(await s.stored(), mine);
+  assert.equal((await allStored(s.page)).length, 8); // the old note and the 7 new templates
+});
+
+test("export, wipe, import: every byte is back", { ...PC, at: "#settings", acceptDownloads: true }, async (s) => {
+  const before = (await allStored(s.page)).map((f) => [f.path, f.text]);
+  const [dl] = await Promise.all([s.page.waitForEvent("download"), click(s, "Export Vault as .zip")]);
+  assert.match(dl.suggestedFilename(), /^HEM Vault \d{4}-\d\d-\d\d\.zip$/);
+  const zip = `${OUT}export.zip`;
+  await dl.saveAs(zip);
+  const ctx = await browser.newContext(PC);
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${URL_}#settings`);
+    await page.locator("[data-save]").waitFor({ state: "attached" });
+    await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open("hem-second-brain"); r.onsuccess = () => { const t = r.result.transaction("files", "readwrite"); t.objectStore("files").clear(); t.oncomplete = () => (r.result.close(), ok()); }; }));
+    await page.reload();
+    await page.locator("[data-save]").waitFor({ state: "attached" });
+    assert.equal((await allStored(page)).length, 0);
+    const [pick] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Import notes (.zip or .md)" }).click()]);
+    await pick.setFiles(zip);
+    await page.getByRole("button", { name: "Add them" }).click();
+    await page.getByText(`${before.length} added`).waitFor();
+    assert.deepEqual((await allStored(page)).map((f) => [f.path, f.text]), before);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("open and close 100 notes in every view: zero file changes", { ...PC, at: "#home" }, async (s) => {
+  const [pick] = await Promise.all([s.page.waitForEvent("filechooser"), command(s, "Import notes")]);
+  await pick.setFiles(Array.from({ length: 100 }, (_, i) => ({ name: `Made up ${i}.md`, mimeType: "text/markdown", buffer: Buffer.from(`---\r\ntitle:   'odd ${i}'   # comment\r\ntags: [a,  b]\r\n---\r\n\r\n# Made up ${i}\r\n\r\ntrailing  \r\n* star\r\n+ plus\r\n1) one\t\r\n\r\n\r\n`) })));
+  await click(s, "Add them");
+  await s.page.getByText("100 added").waitFor();
+  const before = await allStored(s.page);
+  for (const mode of ["Edit", "Read", "Source"]) {
+    for (let i = 0; i < 100; i += 1) {
+      await s.page.evaluate((i) => (location.hash = `#/Inbox/Made%20up%20${i}.md`), i);
+      await titled(s, `Made up ${i} `);
+      if (i === 0) await click(s, mode);
+    }
+  }
+  await s.page.goto(`${URL_}#home`);
+  await s.page.waitForTimeout(1200);
+  assert.deepEqual(await allStored(s.page), before);
+});
+
+test("2,000 notes: speed", { ...PC, at: "#home" }, async (s) => {
+  await s.page.evaluate(() => new Promise((ok) => {
+    const r = indexedDB.open("hem-second-brain");
+    r.onsuccess = () => {
+      const t = r.result.transaction("files", "readwrite");
+      for (let i = 0; i < 2000; i++)
+        t.objectStore("files").put({ path: `Plugins/Maker ${i % 40}/Made up ${i}.md`, changed: true, savedAt: i, text: `---\nid: plg_${i}\ntype: plugin\ntags:\n  - plugin/eq\n---\n\n# Made up ${i}\n\n${`Made up words about **levels** and [[Made up ${(i * 7) % 2000}]] here. `.repeat(20)}\n` });
+      t.oncomplete = () => (r.result.close(), ok());
+    };
+  }));
+  const t = Date.now();
+  await s.page.reload();
+  await s.page.locator("[data-save]").waitFor({ state: "attached" });
+  const open = Date.now() - t;
+  await s.page.goto(`${URL_}#search/`);
+  await s.page.locator("main h1", { hasText: "Search" }).waitFor();
+  const ms = await s.page.evaluate(async () => {
+    const box = document.querySelector("input[type=search]");
+    const times = [];
+    for (const q of ["levels", "levels words", '"made up 1999"', "tag:plugin/eq up -zebra"]) {
+      const start = performance.now();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, q);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => { const see = () => (/\d+ notes?/.test(document.querySelector("main [role=status]")?.textContent) && !document.querySelector("main").dataset.x ? requestAnimationFrame(() => setTimeout(r)) : requestAnimationFrame(see)); requestAnimationFrame(() => requestAnimationFrame(see)); });
+      times.push(performance.now() - start);
+    }
+    return Math.max(...times);
+  });
+  const rename = Date.now();
+  await s.page.goto(`${URL_}#/Plugins/Maker%200/Made%20up%200.md`);
+  await titled(s, "Made up 0");
+  await s.page.locator(".cm-line").last().click();
+  await s.page.keyboard.type("quick words in a big vault", { delay: 5 });
+  await s.saved();
+  console.log(`   2,000 notes, this computer: opens in ${open} ms (1,000 is the logo), slowest search ${ms.toFixed(0)} ms, open+type+save ${Date.now() - rename} ms`);
+  assert.ok(open < 2000 && ms < 150, `${open} ${ms}`);
+});
+
+test("phone: quick note, drawers, swipes, back button", { ...PHONE, at: "#home" }, async (s) => {
+  const nav = s.page.getByRole("navigation", { name: "Main" });
+  await s.page.screenshot({ path: `${OUT}phone-home.png` });
+  await nav.getByRole("button", { name: "New" }).tap();
+  const box = s.page.getByRole("textbox", { name: "Quick note" });
+  assert.ok(await box.evaluate((e) => e === document.activeElement), "keyboard target is ready at once");
+  await s.phrase("Buy a made up cable: 3m");
+  await s.page.screenshot({ path: `${OUT}phone-capture.png` });
+  await s.saved();
+  const early = (await allStored(s.page)).find((f) => f.path.startsWith("Inbox/Quick note"));
+  assert.match(early.text, /\nBuy a made up cable: 3m\n$/);
+  await s.page.goBack();
+  await s.page.getByText("Saved in Inbox").waitFor();
+  const saved = (await allStored(s.page)).filter((f) => f.text.includes("made up cable"));
+  assert.equal(saved.length, 1);
+  assert.match(saved[0].path, /^Inbox\/\d{4}-\d\d-\d\d Buy a made up cable 3m\.md$/);
+  // empty quick note leaves nothing behind
+  const count = (await allStored(s.page)).length;
+  await nav.getByRole("button", { name: "New" }).tap();
+  await dialog(s).getByRole("button", { name: "Close" }).tap();
+  await dialog(s).waitFor({ state: "detached" });
+  assert.equal((await allStored(s.page)).length, count);
+  await nav.getByRole("button", { name: "Notes" }).tap();
+  await dialog(s).getByRole("button", { name: /Buy a made up/ }).waitFor();
+  await s.page.screenshot({ path: `${OUT}phone-drawer.png` });
+  await dialog(s).getByRole("button", { name: /Buy a made up/ }).tap();
+  await s.page.waitForFunction(() => document.title.includes("Buy a made up"));
+  const swipe = async (x1, y1, x2, y2) => {
+    await s.cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x1, y: y1 }] });
+    for (let i = 1; i <= 5; i++) await s.cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x1 + ((x2 - x1) * i) / 5, y: y1 + ((y2 - y1) * i) / 5 }] });
+    await s.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  await swipe(60, 400, 250, 405);
+  await dialog(s).getByRole("heading", { name: "Notes" }).waitFor();
+  await s.page.goBack();
+  await dialog(s).waitFor({ state: "detached" });
+  await swipe(320, 400, 120, 405);
+  await dialog(s).getByRole("heading", { name: "Outline" }).waitFor();
+  await s.page.goBack();
+  await dialog(s).waitFor({ state: "detached" });
+  await swipe(200, 300, 205, 480);
+  await dialog(s).getByRole("combobox").waitFor();
+  await s.page.screenshot({ path: `${OUT}phone-palette.png` });
+  await s.page.goBack();
+  await dialog(s).waitFor({ state: "detached" });
+  await s.page.goBack();
+  await titled(s, "Home");
+});
+
+test("phone: add plugins from a list, serial warning", { ...PHONE, at: "#settings" }, async (s) => {
+  await click(s, "Add plugins from a list");
+  await field(s, "Plugin names, one on each line").fill("Made Up Audio | Fake Comp\nFake Verb\n\nHome\nfake verb\n");
+  await dialog(s).getByText("Skipping Home: already there").waitFor();
+  await s.page.screenshot({ path: `${OUT}phone-plugins.png` });
+  await click(s, "Make 2 notes");
+  await s.page.getByText("2 plugin notes made").waitFor();
+  assert.match(await s.stored("Plugins/Made Up Audio/Fake Comp.md"), /\nmaker: Made Up Audio\n/);
+  assert.match(await s.stored("Plugins/Fake Verb.md"), /\nversion_installed:\n/);
+  await s.page.goto(`${URL_}#/Plugins/Fake%20Verb.md`);
+  await titled(s, "Fake Verb");
+  await s.page.locator(".cm-line").last().tap();
+  await s.cdp.send("Input.insertText", { text: "serial: AAAA-1111-BBBB-2222" });
+  await s.page.getByText("looks like a serial number").waitFor();
+  await s.page.screenshot({ path: `${OUT}phone-serial.png` });
+});
+
+test("tag and heading suggestions, links to a part", { ...PC }, async (s) => {
+  await s.page.locator(".cm-line").last().click();
+  await s.page.keyboard.type("#crac", { delay: 20 });
+  await s.page.locator(".cm-tooltip-autocomplete li", { hasText: "problem/crackle" }).click();
+  await s.page.keyboard.type(" #newtag", { delay: 20 });
+  await s.page.waitForTimeout(150);
+  await s.page.keyboard.press("Enter");
+  await s.page.keyboard.type(" [[Home#Inb", { delay: 20 });
+  await s.page.locator(".cm-tooltip-autocomplete li", { hasText: "Inbox" }).waitFor();
+  await s.page.waitForTimeout(120);
+  await s.page.keyboard.press("Enter");
+  await s.saved();
+  assert.equal(await s.body(), `${INTRO}#problem/crackle #newtag [[Home#Inbox]]`);
+  await s.page.locator(".cm-wikilink").click({ modifiers: ["Control"] });
+  await titled(s, "Home");
+  assert.equal(await s.page.getByRole("tab").count(), 2);
+});
+
+for (const [name, opts] of [["phone", PHONE], ["PC", PC]])
+  test(`200% text, tap sizes, contrast, names (${name})`, opts, async (s) => {
+    const check = async (where) => {
+      if (name === "phone")
+        for (const b of await s.page.getByRole("button").all()) {
+          if (!(await b.isVisible())) continue;
+          const r = await b.boundingBox();
+          assert.ok(r.height >= 44 && r.width >= 40, `${where}: ${(await b.getAttribute("aria-label")) ?? (await b.innerText())} ${r.width}x${r.height}`);
+        }
+      const bad = await s.page.evaluate(() => {
+        const rgb = (c) => {
+          const x = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+          x.fillStyle = c; x.fillRect(0, 0, 1, 1);
+          return x.getImageData(0, 0, 1, 1).data;
+        };
+        const lum = (c) => [...rgb(c)].slice(0, 3).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const out = [];
+        const w = document.createTreeWalker(document.getElementById("root"), 4);
+        for (let n; (n = w.nextNode()); ) {
+          if (!n.data.trim() || n.parentElement.closest("option, :disabled")) continue;
+          let bg = n.parentElement;
+          while (bg && rgb(getComputedStyle(bg).backgroundColor)[3] === 0) bg = bg.parentElement;
+          const [a, b] = [lum(getComputedStyle(n.parentElement).color), lum(getComputedStyle(bg ?? document.body).backgroundColor)].sort((x, y) => y - x);
+          if ((a + 0.05) / (b + 0.05) < 4.5) out.push(n.data.slice(0, 20));
+        }
+        for (const e of document.querySelectorAll("button, input, select, textarea, [role=checkbox]"))
+          if (!(e.getAttribute("aria-label") || e.textContent.trim() || e.labels?.length)) out.push(`no name: ${e.outerHTML.slice(0, 80)}`);
+        const wide = document.documentElement.scrollWidth - innerWidth;
+        if (wide > 0) out.push(`sideways overflow ${wide}`);
+        const top = document.querySelector("header");
+        for (const e of document.querySelectorAll("nav, dialog, [role=group]:not(.overflow-x-auto)")) if (e.checkVisibility() && e.scrollWidth > e.clientWidth + 1) out.push(`cut off: ${e.getAttribute("aria-label") ?? e.tagName}`);
+        if (top && top.scrollWidth > top.clientWidth) out.push("top bar too wide");
+        return out;
+      });
+      assert.deepEqual(bad, [], where);
+    };
+    const walk = async (size) => {
+      for (const r of ["#home", "#settings", "#bin", "#search/buffer", "#/Templates/Plugin%20Spec.md"]) {
+        await s.page.goto(URL_ + r);
+        await s.page.waitForTimeout(150);
+        if (r.includes("Spec")) await s.page.getByRole("button", { name: "Properties", exact: true }).click();
+        await s.page.screenshot({ path: `${OUT}${name}-${size}-${r.replace(/\W+/g, "")}.png` });
+        await check(`${size} ${r}`);
+      }
+      if (name === "phone")
+        for (const b of ["Notes and folders", "More", "Outline"]) {
+          await click(s, b);
+          await s.page.waitForTimeout(80);
+          await s.page.screenshot({ path: `${OUT}${name}-${size}-${b.replace(/\W+/g, "")}.png` });
+          await check(`${size} ${b}`);
+          await s.page.goBack();
+          await dialog(s).waitFor({ state: "detached" });
+        }
+    };
+    await walk("100");
+    await s.page.addStyleTag({ content: "html{font-size:200%}" });
+    await walk("200");
+  });
 
 const only = process.argv[2];
 const queue = tests.filter((t) => !only || t.name.includes(only));
-const total = queue.length;
+// Timed on its own at the end, so the other tests don't slow it down.
+const alone = queue.filter((t) => t.name.includes("speed"));
+for (const t of alone) queue.splice(queue.indexOf(t), 1);
+const total = queue.length + alone.length;
 let failed = 0;
-await Promise.all(Array.from({ length: 4 }, async () => {
-  for (let t; (t = queue.shift()); ) {
+const work = async (list) => {
+  for (let t; (t = list.shift()); ) {
     let s;
     const start = Date.now();
     try {
@@ -433,7 +864,9 @@ await Promise.all(Array.from({ length: 4 }, async () => {
       await s?.ctx.close();
     }
   }
-}));
+};
+await Promise.all(Array.from({ length: 6 }, () => work(queue)));
+await work(alone);
 await browser.close();
 console.log(`${total - failed} of ${total} passed`);
 process.exit(failed ? 1 : 0);

@@ -9,17 +9,33 @@ export interface StoredFile {
   savedAt: number;
 }
 
+export interface BinItem {
+  id: string;
+  path: string;
+  text: string;
+  deletedAt: number;
+}
+
 interface Schema extends DBSchema {
   files: { key: string; value: StoredFile };
   settings: { key: string; value: unknown };
+  bin: { key: string; value: BinItem };
 }
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
 const open = () =>
-  (db ??= openDB<Schema>("hem-second-brain", 1, {
-    upgrade(d) {
-      d.createObjectStore("files", { keyPath: "path" });
-      d.createObjectStore("settings");
+  (db ??= openDB<Schema>("hem-second-brain", 2, {
+    upgrade(d, from) {
+      if (from < 1) {
+        d.createObjectStore("files", { keyPath: "path" });
+        d.createObjectStore("settings");
+      }
+      if (from < 2) d.createObjectStore("bin", { keyPath: "id" });
+    },
+    // Lets a newer version of the app, opened in another tab, update the storage.
+    blocking(_c, _b, e) {
+      (e.target as IDBDatabase).close();
+      db = undefined;
     },
     terminated() {
       db = undefined;
@@ -32,13 +48,29 @@ const open = () =>
 /** "strict" waits until the data is really on the disk before saying it is saved. */
 const SAFE = { durability: "strict" } as const;
 
+export interface Batch {
+  write?: { path: string; text: string }[];
+  remove?: string[];
+  toBin?: BinItem[];
+  fromBin?: string[];
+}
+
 export const storage = {
-  async readFile(path: string) {
-    return (await open()).get("files", path);
-  },
   async writeFile(path: string, text: string) {
-    const tx = (await open()).transaction("files", "readwrite", SAFE);
-    await Promise.all([tx.store.put({ path, text, changed: true, savedAt: Date.now() }), tx.done]);
+    await storage.apply({ write: [{ path, text }] });
+  },
+  /** Many changes as one: either all of them are kept or none. */
+  async apply({ write = [], remove = [], toBin = [], fromBin = [] }: Batch) {
+    const tx = (await open()).transaction(["files", "bin"], "readwrite", SAFE);
+    const files = tx.objectStore("files");
+    const bin = tx.objectStore("bin");
+    await Promise.all([
+      ...remove.map((p) => files.delete(p)),
+      ...write.map((f) => files.put({ ...f, changed: true, savedAt: Date.now() })),
+      ...toBin.map((b) => bin.put(b)),
+      ...fromBin.map((id) => bin.delete(id)),
+      tx.done,
+    ]);
   },
   /** Adds files that are not there yet. Never replaces one. */
   async addFiles(files: { path: string; text: string }[], doneKey: string) {
@@ -54,6 +86,9 @@ export const storage = {
   async listFiles() {
     return (await open()).getAll("files");
   },
+  async listBin() {
+    return (await open()).getAll("bin");
+  },
   async getSetting<T>(key: string) {
     return (await (await open()).get("settings", key)) as T | undefined;
   },
@@ -61,6 +96,58 @@ export const storage = {
     await (await open()).put("settings", value, key);
   },
 };
+
+export async function storageFacts() {
+  const [kept, used] = await Promise.all([navigator.storage?.persisted?.() ?? false, navigator.storage?.estimate?.()]);
+  return { kept, usedBytes: used?.usage };
+}
+
+/** Hands a file to the browser's own download. */
+export function saveToDownloads(name: string, bytes: Uint8Array<ArrayBuffer>, type: string) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export function pickFiles(accept: string): Promise<{ name: string; bytes: Uint8Array }[]> {
+  return new Promise((resolve, reject) => {
+    const input = Object.assign(document.createElement("input"), { type: "file", accept, multiple: true });
+    input.oncancel = () => resolve([]);
+    input.onchange = () =>
+      Promise.all([...(input.files ?? [])].map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))).then(resolve, reject);
+    input.click();
+  });
+}
+
+interface InstallEvent extends Event {
+  prompt(): Promise<void>;
+}
+let installEvent: InstallEvent | undefined;
+let installWatcher: ((ready: boolean) => void) | undefined;
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    installEvent = e as InstallEvent;
+    installWatcher?.(true);
+  });
+  window.addEventListener("appinstalled", () => {
+    installEvent = undefined;
+    installWatcher?.(false);
+  });
+}
+/** Says when the browser is ready to install the app. */
+export function watchInstall(run: (ready: boolean) => void) {
+  installWatcher = run;
+  run(Boolean(installEvent));
+  return () => (installWatcher = undefined);
+}
+export async function install() {
+  await installEvent?.prompt();
+  installEvent = undefined;
+  installWatcher?.(false);
+}
+export const isInstalled = () => matchMedia("(display-mode: standalone)").matches;
 
 /** Asks the browser not to clear the notes on its own. */
 export async function askToKeepData() {

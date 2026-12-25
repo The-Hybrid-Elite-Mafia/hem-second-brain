@@ -1,151 +1,456 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { askToKeepData, becomeOnlyCopy, startOffline, storage } from "../device";
-import { blankNote, findNote, isGoodName, linkTarget, type NoteRef, toRef } from "../vault/note";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { askToKeepData, becomeOnlyCopy, onLeaving, openLink, startOffline, storage } from "../device";
+import type { EditorHooks } from "../editor/setup";
+import { splitNote, titleOf } from "../vault/note";
+import { headings } from "../vault/scan";
 import { Saver, type SaveState } from "../vault/saver";
-import { FIRST_NOTE, starterNotes } from "../vault/starters";
-import { Header } from "./Header";
+import { starterNotes } from "../vault/starters";
+import { templateFiles } from "../vault/templates";
+import { Refused, Vault } from "../vault/vault";
+import { makeActions } from "./actions";
+import { type Command, isNote, noteRoute, type Overlay, type Route, searchRoute, type UI, UIContext, usePc, useUI, useVault } from "./context";
+import { DEFAULT_KEYS, keysOf } from "./hotkeys";
 import { KeyboardTest } from "./KeyboardTest";
-import { NoteView, type OpenNote } from "./NoteView";
+import { type Mode, type NoteHandle, NoteView, useKeyboardUp } from "./NoteView";
 import { Opening } from "./Opening";
+import { OverlayBox } from "./parts";
+import { BinScreen, exportVault, HomeScreen, SearchScreen, SettingsScreen } from "./screens";
+import { PcFrame, PhoneFrame } from "./frames";
+import { LeftPanel } from "./LeftPanel";
 
-const hashFor = (path: string) => `#/${path.split("/").map(encodeURIComponent).join("/")}`;
-function pathFromHash() {
+declare const __VERSION__: string;
+
+export interface Tab {
+  id: string;
+  route: Route;
+}
+interface Spot {
+  tab?: string;
+  depth?: number;
+  overlay?: boolean;
+}
+
+const SCREENS = ["home", "settings", "bin"];
+const hashFor = (r: Route) => `#${r.split("/").map(encodeURIComponent).join("/")}`;
+function routeFromHash(): Route | undefined {
   try {
-    return decodeURIComponent(location.hash.replace(/^#\/?/, ""));
+    const r = decodeURIComponent(location.hash.slice(1));
+    if (r.startsWith("/") || r.startsWith("search/") || SCREENS.includes(r)) return r;
   } catch {
-    return "";
+    // A mangled address opens the home screen.
   }
 }
+export const routeTitle = (r: Route) => (isNote(r) ? titleOf(r) : r.startsWith("search/") ? "Search" : r[0]!.toUpperCase() + r.slice(1));
+const spot = () => (history.state ?? {}) as Spot;
+
+/** Save state changes often while typing, so it lives outside the big component. */
+export class SaveLight {
+  state: SaveState = "saved";
+  private runs = new Set<() => void>();
+  set = (s: SaveState) => {
+    if (s === this.state) return;
+    this.state = s;
+    for (const r of this.runs) r();
+  };
+  subscribe = (r: () => void) => {
+    this.runs.add(r);
+    return () => void this.runs.delete(r);
+  };
+  get = () => this.state;
+}
+
+const light = new SaveLight();
+const vault = new Vault(storage);
+const saver = new Saver((path, text) => vault.write(path, text), light.set);
 
 export function App() {
   const [stage, setStage] = useState<"opening" | "waiting" | "failed" | "ready">("opening");
-  const [note, setNote] = useState<OpenNote>();
-  const [saveState, setSaveState] = useState<SaveState>("saved");
-  const [message, setMessage] = useState("");
-  const [testOpen, setTestOpen] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [active, setActive] = useState("");
+  const [mode, setModeState] = useState<Mode>("live");
+  const [hotkeys, setHotkeysState] = useState(DEFAULT_KEYS);
+  const [overlay, setOverlay] = useState<(Overlay & { id: number }) | undefined>();
+  const [toast, setToast] = useState<{ text: string; action?: { label: string; run: () => void } }>();
   const [update, setUpdate] = useState<{ use: () => void }>();
-  const [canGoBack, setCanGoBack] = useState(false);
-  const notes = useRef<NoteRef[]>([]);
-  const [saver] = useState(() => new Saver(storage.writeFile, setSaveState));
+  const [panels, setPanelsState] = useState({ left: true, right: true, leftWidth: 280, rightWidth: 240 });
+  const pc = usePc();
+  const keyboardUp = useKeyboardUp();
+  const note = useRef<NoteHandle>(null);
+  /** What to do once the next note is on screen. */
+  const arriving = useRef<{ pos?: number; part?: string; edit?: boolean }>(undefined);
+  const renamed = useRef(new Map<string, string>());
+  const [fresh, setFresh] = useState("");
 
-  const show = useCallback(
-    async (path: string) => {
-      await saver.flush();
-      const file = await storage.readFile(path);
-      if (!file) return false;
-      setNote({ path, text: file.text });
-      setCanGoBack(((history.state as { depth?: number } | null)?.depth ?? 0) > 0);
-      void storage.setSetting("last-note", path);
-      return true;
-    },
-    [saver],
-  );
+  const route = tabs.find((t) => t.id === active)?.route ?? "home";
+  const now = useRef({ tabs, active, route, overlay, mode, hotkeys, panels });
+  now.current = { tabs, active, route, overlay, mode, hotkeys, panels };
+
+  const ui = useMemo<UI>(() => {
+    let nextOverlay = 1;
+    const setTabsNow = (t: Tab[], a: string) => {
+      now.current = { ...now.current, tabs: t, active: a, route: t.find((x) => x.id === a)!.route };
+      setTabs(t);
+      setActive(a);
+    };
+    const ui: UI = {
+      vault,
+      saver,
+      pc,
+      hotkeys,
+      open: (o) => {
+        if (!now.current.overlay) history.pushState({ ...spot(), overlay: true }, "");
+        const next = { ...o, id: nextOverlay++ };
+        now.current.overlay = next;
+        setOverlay(next);
+      },
+      close: () => {
+        if (!now.current.overlay) return Promise.resolve();
+        return new Promise((resolve) => {
+          window.addEventListener("popstate", () => resolve(), { once: true });
+          history.back();
+        });
+      },
+      go: async (r, o = {}) => {
+        if (now.current.overlay) await ui.close();
+        const { tabs, active, route } = now.current;
+        const { pos, part, edit } = o;
+        if (r === route && !o.newTab) {
+          if (pos !== undefined || part) note.current?.jump({ pos, part });
+          return;
+        }
+        if (o.replace) {
+          setTabsNow(tabs.map((t) => (t.id === active ? { ...t, route: r } : t)), active);
+          history.replaceState(spot(), "", hashFor(r));
+          return;
+        }
+        if (!(await saver.flush())) return ui.say("This note isn't saved yet, so it stays open. Free some space on the device and try again.");
+        arriving.current = { pos, part, edit };
+        if (edit) {
+          setFresh(r);
+          if (now.current.mode === "read") setModeState("live");
+        }
+        const tab = o.newTab && pc ? { id: crypto.randomUUID(), route: r } : { id: active, route: r };
+        const next = o.newTab && pc ? tabs.toSpliced(tabs.findIndex((t) => t.id === active) + 1, 0, tab) : tabs.map((t) => (t.id === active ? tab : t));
+        history.pushState({ tab: tab.id, depth: (spot().depth ?? 0) + 1 } satisfies Spot, "", hashFor(r));
+        setTabsNow(next, tab.id);
+      },
+      follow: (inside, newTab) => {
+        const { entry, name, part } = vault.resolve(inside);
+        if (!name) return part ? note.current?.jump({ part }) : undefined;
+        if (entry) return ui.go(noteRoute(entry.path), { newTab, part });
+        if (vault.nameProblem(name)) return ui.say(`"${name}" can't be a note name. Some characters aren't allowed.`);
+        void makeActions(ui).createNamed(name).then((ok) => ok && ui.say(`New note made in Inbox: ${name}`));
+      },
+      say: (text, action) => setToast({ text, action }),
+      attempt: async (run) => {
+        try {
+          if (!(await saver.flush())) throw new Refused("The open note isn't saved yet. Free some space on the device and try again.");
+          await run();
+          return true;
+        } catch (e) {
+          if (!(e instanceof Refused)) console.warn(e);
+          ui.say(e instanceof Refused ? e.message : `That didn't work, and nothing was changed. ${(e as Error).message}`);
+          return false;
+        }
+      },
+      moved: (moves) => {
+        for (const [a, b] of moves) renamed.current.set(a, b);
+        const { tabs, active } = now.current;
+        const next = tabs.map((t) => {
+          if (!isNote(t.route)) return t;
+          const to = moves.find(([a]) => noteRoute(a) === t.route)?.[1] ?? t.route.slice(1);
+          return { ...t, route: vault.entries.has(to) ? noteRoute(to) : "home" };
+        });
+        setTabsNow(next, active);
+        history.replaceState(spot(), "", hashFor(now.current.route));
+      },
+      commands: () => commands(),
+      setHotkeys: (h) => {
+        setHotkeysState(h);
+        void storage.setSetting("hotkeys", h);
+      },
+    };
+    const commands = (): Command[] => {
+      const act = makeActions(ui);
+      const { route, mode, panels } = now.current;
+      const path = isNote(route) ? route.slice(1) : "";
+      const onNote = path !== "";
+      const edit = note.current?.edit;
+      return [
+        { id: "palette", name: "Search and commands", run: act.palette },
+        { id: "switcher", name: "Open a note", run: act.switcher },
+        { id: "search", name: "Search inside all notes", run: () => ui.go(searchRoute("")) },
+        { id: "new", name: "New note", run: () => act.newNote("Inbox") },
+        { id: "capture", name: "Quick note", run: act.capture },
+        { id: "template", name: "New from template", run: act.fromTemplate },
+        { id: "problem", name: "Log a problem", run: () => act.byType("problem") },
+        { id: "plugin", name: "Add a plugin", run: () => act.byType("plugin") },
+        { id: "plugins", name: "Add plugins from a list", run: act.addPlugins },
+        { id: "mode", name: "Switch between editing and reading", run: () => setMode(mode === "read" ? "live" : "read"), when: onNote },
+        { id: "source", name: mode === "source" ? "Leave Source mode" : "Source mode", run: () => setMode(mode === "source" ? "live" : "source"), when: onNote },
+        { id: "property", name: "Add a property", run: () => note.current?.addProperty(), when: Boolean(edit) },
+        { id: "insert", name: "Insert a template", run: () => edit && act.insertTemplate(edit, (t) => note.current?.insert(t), titleOf(path)), when: Boolean(edit) },
+        { id: "save", name: "Save now", run: () => void saver.flush().then((ok) => ui.say(ok ? "Saved on this device." : "Not saved yet. Trying again.")) },
+        { id: "rename", name: "Rename this note", run: () => act.renameNote(path), when: onNote },
+        { id: "move", name: "Move this note", run: () => act.pickFolder(path), when: onNote },
+        { id: "delete", name: "Delete this note", run: () => act.deleteNote(path), when: onNote },
+        { id: "folder", name: "New folder", run: () => act.newFolder("") },
+        { id: "left", name: panels.left ? "Hide the left panel" : "Show the left panel", run: () => setPanels({ left: !now.current.panels.left }), when: pc },
+        { id: "right", name: panels.right ? "Hide the outline" : "Show the outline", run: () => setPanels({ right: !now.current.panels.right }), when: pc },
+        { id: "closetab", name: "Close this tab", run: () => closeTab(now.current.active), when: pc && now.current.tabs.length > 1 },
+        { id: "home", name: "Home", run: () => ui.go("home") },
+        { id: "rig", name: "My Rig", run: act.myRig },
+        { id: "bin", name: "Bin", run: () => ui.go("bin") },
+        { id: "settings", name: "Settings", run: () => ui.go("settings") },
+        { id: "export", name: "Export Vault as .zip", run: () => exportVault(ui) },
+        { id: "import", name: "Import notes", run: act.importNotes },
+        { id: "keyboard", name: "Keyboard test", run: () => ui.open({ title: "Keyboard test", side: "full", body: <KeyboardTest /> }) },
+      ];
+    };
+    return ui;
+  }, [pc, hotkeys]);
+
+  const setMode = async (m: Mode) => {
+    if (await saver.flush()) {
+      arriving.current = undefined;
+      setModeState(m);
+    } else ui.say("The note isn't saved yet. Free some space on the device and try again.");
+  };
+  const setPanels = (p: Partial<typeof panels>) => {
+    const next = { ...now.current.panels, ...p };
+    now.current.panels = next;
+    setPanelsState(next);
+    void storage.setSetting("panels", next);
+  };
+  const pickTab = async (id: string) => {
+    if (id === now.current.active || !(await saver.flush())) return;
+    const t = now.current.tabs.find((x) => x.id === id);
+    if (!t) return;
+    history.pushState({ tab: id, depth: (spot().depth ?? 0) + 1 } satisfies Spot, "", hashFor(t.route));
+    setActive(id);
+  };
+  const closeTab = async (id: string) => {
+    if (!(await saver.flush())) return;
+    const { tabs, active } = now.current;
+    if (tabs.length < 2) return;
+    const i = tabs.findIndex((t) => t.id === id);
+    const next = tabs.toSpliced(i, 1);
+    setTabs(next);
+    if (id !== active) return;
+    const t = next[Math.min(i, next.length - 1)]!;
+    history.pushState({ tab: t.id, depth: (spot().depth ?? 0) + 1 } satisfies Spot, "", hashFor(t.route));
+    setActive(t.id);
+  };
 
   useEffect(() => {
     const started = performance.now();
     (async () => {
       await becomeOnlyCopy(() => setStage("waiting"));
-      await storage.addFiles(starterNotes(new Date()), "starters-1");
-      notes.current = (await storage.listFiles()).map((f) => toRef(f.path, f.text));
-      for (const path of [pathFromHash(), await storage.getSetting<string>("last-note"), FIRST_NOTE, notes.current[0]?.path])
-        if (path && (await storage.readFile(path))) {
-          history.replaceState({ depth: 0 }, "", hashFor(path));
-          await show(path);
-          break;
-        }
+      const today = new Date();
+      await storage.addFiles(starterNotes(today), "starters-1");
+      await storage.addFiles(templateFiles(today), "starters-2");
+      await vault.load();
+      const [savedTabs, keys, savedPanels] = await Promise.all([
+        storage.getSetting<{ tabs: Tab[]; active: string }>("tabs"),
+        storage.getSetting<Record<string, string>>("hotkeys"),
+        storage.getSetting<Partial<typeof panels>>("panels"),
+      ]);
+      if (keys) setHotkeysState({ ...DEFAULT_KEYS, ...keys });
+      if (savedPanels) setPanelsState((p) => ({ ...p, ...savedPanels }));
+      const ok = (r: Route) => !isNote(r) || vault.entries.has(r.slice(1));
+      let list = (savedTabs?.tabs ?? []).filter((t) => ok(t.route));
+      if (!list.length) list = [{ id: crypto.randomUUID(), route: "home" }];
+      const current = list.find((t) => t.id === savedTabs?.active) ?? list[0]!;
+      const asked = routeFromHash();
+      if (asked && ok(asked)) list = list.map((t) => (t === current ? { ...t, route: asked } : t));
+      else if (asked) setToast({ text: `"${routeTitle(asked)}" is not on this device.` });
+      setTabs(list);
+      setActive(current.id);
+      history.replaceState({ tab: current.id, depth: 0 } satisfies Spot, "", hashFor(list.find((t) => t.id === current.id)!.route));
       // The logo stays up for a moment, but never longer than one second from the start.
       setTimeout(() => setStage("ready"), Math.max(0, 1000 - (performance.now() - started)));
       void askToKeepData();
     })().catch((e) => {
       console.error(e);
-      setMessage(String((e as Error)?.message ?? e));
+      setProblem(String((e as Error)?.message ?? e));
       setStage("failed");
     });
     startOffline((use) => setUpdate({ use }));
-  }, [show]);
+    return onLeaving(() => void saver.flush());
+  }, []);
 
   useEffect(() => {
-    const onMove = () => {
-      setTestOpen(Boolean((history.state as { test?: boolean } | null)?.test));
-      const path = pathFromHash();
-      if (path) void show(path).then((found) => found || setMessage(`"${path}" is not on this device.`));
+    const onMove = async () => {
+      if (now.current.overlay) {
+        now.current.overlay = undefined;
+        setOverlay(undefined);
+        return;
+      }
+      const state = spot();
+      let r = routeFromHash() ?? "home";
+      const { tabs, active, route } = now.current;
+      if (!(await saver.flush())) {
+        // Leaving now could lose what was typed, so stay.
+        history.pushState({ tab: active, depth: (state.depth ?? 0) + 1 }, "", hashFor(route));
+        return ui.say("This note isn't saved yet, so it stays open.");
+      }
+      if (isNote(r)) {
+        let p = r.slice(1);
+        for (let to = renamed.current.get(p); to && !vault.entries.has(p); to = renamed.current.get(p)) p = to;
+        if (!vault.entries.has(p)) {
+          ui.say(`"${titleOf(p)}" is not in the vault any more.`);
+          r = "home";
+        } else r = noteRoute(p);
+      }
+      const id = tabs.some((t) => t.id === state.tab) ? state.tab! : active;
+      arriving.current = undefined;
+      history.replaceState({ ...state, tab: id, overlay: undefined }, "", hashFor(r));
+      setTabs(tabs.map((t) => (t.id === id ? { ...t, route: r } : t)));
+      setActive(id);
     };
     window.addEventListener("popstate", onMove);
     return () => window.removeEventListener("popstate", onMove);
-  }, [show]);
+  }, [ui]);
 
   useEffect(() => {
-    if (!message || stage === "failed") return;
-    const t = setTimeout(() => setMessage(""), 6000);
+    if (stage !== "ready") return;
+    document.title = `${routeTitle(route)} - HEM Second Brain`;
+    void storage.setSetting("tabs", { tabs, active });
+  }, [stage, tabs, active, route]);
+
+  useEffect(() => {
+    if (stage !== "ready") return;
+    const onKey = (e: KeyboardEvent) => {
+      const keys = keysOf(e);
+      const id = keys && Object.entries(now.current.hotkeys).find(([, k]) => k === keys)?.[0];
+      if (!id) return;
+      // Even when there's nothing to do, Chrome must not print or save the page.
+      e.preventDefault();
+      e.stopPropagation();
+      if (now.current.overlay) return;
+      const c = ui.commands().find((x) => x.id === id);
+      if (c && c.when !== false) c.run();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [stage, ui]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(undefined), toast.action ? 10_000 : 6000);
     return () => clearTimeout(t);
-  }, [message, stage]);
+  }, [toast]);
 
-  const openNote = useCallback(
-    async (inside: string) => {
-      const { note: name } = linkTarget(inside);
-      if (!name) return;
-      let path = findNote(notes.current, name)?.path;
-      if (!path) {
-        if (!isGoodName(name)) return setMessage(`"${name}" can't be a note name. Some characters aren't allowed.`);
-        path = `Inbox/${name}.md`;
-        const text = blankNote(new Date(), `# ${name}\n\n`);
-        await storage.writeFile(path, text);
-        notes.current = [...notes.current, toRef(path, text)];
-        setMessage(`New note made in Inbox: ${name}`);
-      }
-      const depth = ((history.state as { depth?: number } | null)?.depth ?? 0) + 1;
-      history.pushState({ depth }, "", hashFor(path));
-      await show(path);
-    },
-    [show],
-  );
+  const [hooks] = useState<EditorHooks>(() => ({ vault, onText: () => {}, openNote: () => {}, openUrl: openLink }));
+  hooks.openNote = ui.follow;
 
-  const toggleTest = () => {
-    if (testOpen) return history.back();
-    history.pushState({ ...(history.state as object), test: true }, "");
-    setTestOpen(true);
-  };
-
-  if (stage !== "ready" || !note)
+  if (stage !== "ready")
     return (
       <Opening
         text={
           stage === "waiting"
             ? "This app is open in another tab or window. Close that one and it opens here by itself."
             : stage === "failed"
-              ? `The app could not open its storage on this device. ${message}`
+              ? `The app could not open its storage on this device. ${problem}`
               : undefined
         }
         retry={stage === "failed"}
       />
     );
 
+  const middle = <Middle route={route} mode={mode} hooks={hooks} handle={note} arriving={arriving} fresh={fresh === route} keyboardUp={keyboardUp} />;
+  const outline = <Outline route={route} jump={(pos) => void ui.close().then(() => note.current?.jump({ pos }))} />;
+  const frame = { route, mode, setMode: (m: Mode) => void setMode(m), light, middle, outline, left: <LeftPanel route={route} /> };
   return (
-    <div className="flex h-dvh flex-col">
-      <Header saveState={saveState} testOpen={testOpen} onTest={toggleTest} />
-      {update && (
-        <div className="flex items-center justify-between gap-3 bg-card px-4 py-1">
-          <span>A new version is ready.</span>
-          <button className="min-h-12 px-3 font-semibold text-teal" onClick={async () => (await saver.flush()) && update.use()}>
-            Update
-          </button>
-        </div>
+    <UIContext.Provider value={ui}>
+      <div className="flex h-dvh flex-col">
+        {update && (
+          <div className="flex items-center justify-between gap-3 bg-card px-4 py-1">
+            <span>A new version is ready.</span>
+            <button type="button" className="min-h-12 px-3 font-semibold text-teal" onClick={async () => (await saver.flush()) && update.use()}>
+              Update
+            </button>
+          </div>
+        )}
+        {pc ? (
+          <PcFrame {...frame} tabs={tabs} active={active} pickTab={(id) => void pickTab(id)} closeTab={(id) => void closeTab(id)} panels={panels} setPanels={setPanels} />
+        ) : (
+          <PhoneFrame {...frame} keyboardUp={keyboardUp} />
+        )}
+        <Toast toast={toast} clear={() => setToast(undefined)} inside={!overlay} />
+      </div>
+      {overlay && <OverlayBox key={overlay.id} overlay={overlay} toast={toast?.text} />}
+    </UIContext.Provider>
+  );
+}
+
+function Toast({ toast, clear, inside }: { toast?: { text: string; action?: { label: string; run: () => void } }; clear: () => void; inside: boolean }) {
+  return (
+    <div role="status" aria-live="polite" className={toast && inside ? "flex items-center justify-between gap-3 border-t border-line bg-card px-4 py-2" : "sr-only"}>
+      <span>{toast?.text}</span>
+      {toast?.action && (
+        <button
+          type="button"
+          className="min-h-12 shrink-0 px-3 font-semibold text-teal"
+          onClick={() => {
+            clear();
+            toast.action!.run();
+          }}
+        >
+          {toast.action.label}
+        </button>
       )}
-      <div className="flex min-h-0 flex-1">
-        <NoteView
-          key={note.path}
-          note={note}
-          saver={saver}
-          notes={notes}
-          canGoBack={canGoBack}
-          hidden={testOpen}
-          openNote={openNote}
-        />
-        {testOpen && <KeyboardTest onClose={toggleTest} />}
-      </div>
-      <div role="status" aria-live="polite" className={message ? "bg-card px-4 py-3" : "sr-only"}>
-        {message}
-      </div>
     </div>
+  );
+}
+
+interface MiddleProps {
+  route: Route;
+  mode: Mode;
+  hooks: EditorHooks;
+  handle: React.RefObject<NoteHandle | null>;
+  arriving: React.RefObject<{ pos?: number; part?: string; edit?: boolean } | undefined>;
+  fresh: boolean;
+  keyboardUp: boolean;
+}
+function Middle({ route, mode, hooks, handle, arriving, fresh, keyboardUp }: MiddleProps) {
+  const vault = useVault();
+  const entry = isNote(route) ? vault.entries.get(route.slice(1)) : undefined;
+  const key = entry && `${mode}:${entry.path}:${vault.outside.get(entry.path) ?? 0}`;
+  useEffect(() => {
+    const a = arriving.current;
+    arriving.current = undefined;
+    if (!a || !key) return;
+    // A new plugin or problem starts at its form. A plain note starts ready to type.
+    if (a.edit && entry?.type === "note") handle.current?.insert("");
+    if (a.pos !== undefined || a.part) handle.current?.jump(a);
+  }, [key]);
+  if (entry) return <NoteView key={key} entry={entry} mode={mode} hooks={hooks} handle={handle} startOpen={fresh && entry.type !== "note"} keyboardUp={keyboardUp} />;
+  if (route.startsWith("search/")) return <SearchScreen start={route.slice(7)} />;
+  if (route === "bin") return <BinScreen />;
+  if (route === "settings") return <SettingsScreen version={__VERSION__} />;
+  return <HomeScreen />;
+}
+
+function Outline({ route, jump }: { route: Route; jump: (pos: number) => void }) {
+  const vault = useVault();
+  const { pc } = useUI();
+  const entry = isNote(route) ? vault.entries.get(route.slice(1)) : undefined;
+  const list = entry ? headings(splitNote(entry.text).body) : [];
+  return (
+    <nav aria-label="Outline" className="min-h-0 flex-1 overflow-y-auto p-2">
+      {pc && <h2 className="px-2 py-1 text-sm font-semibold text-quiet">Outline</h2>}
+      {list.length === 0 && <p className="px-2 py-1 text-quiet">{entry ? "No headings in this note." : "Open a note to see its headings."}</p>}
+      <ul>
+        {list.map((h) => (
+          <li key={h.pos}>
+            <button type="button" style={{ paddingLeft: `${8 + (h.level - 1) * 14}px` }} className="flex min-h-12 w-full items-center rounded-lg pr-2 text-left hover:bg-row pc:min-h-9" onClick={() => jump(h.pos)}>
+              {h.text}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }

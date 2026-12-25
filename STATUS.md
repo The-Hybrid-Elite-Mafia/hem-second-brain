@@ -1,6 +1,6 @@
 # Status
 
-**Phase:** Step 0, the phone keyboard test. Built. Waiting for the test on the real phone.
+**Phase:** 1, notes. In progress. Step 0 passed: Steven typed on his real phone and saw no problems. He did not mark the nine steps one by one.
 
 ## Decided
 - Logos are locked: the badge is the app icon and opening screen, the flat crown goes next to the name and on the browser tab
@@ -17,7 +17,7 @@ In desktop Chromium at phone and PC sizes, on Cloudflare's local server, with si
 Unit tests: note files, saving, failed saves, starter notes, key check.
 
 ## Not tested
-- A real Samsung keyboard: swipe, autocorrect, its mic, held backspace
+- On the real Samsung keyboard, nobody has said yet: swipe, the mic, picking a note after `[[`, closing Chrome and coming back
 - The real phone and PC: install, icon shapes, storage, speed
 - The Cloudflare build and the live site
 
@@ -27,4 +27,4 @@ Unit tests: note files, saving, failed saves, starter notes, key check.
 - My Rig and DAW starter notes are not in this public repo. They need a private place to load from
 
 ## Next
-Steven tries the nine steps. Phase 1 starts only after his OK.
+Finish phase 1, then stop for Steven's OK.

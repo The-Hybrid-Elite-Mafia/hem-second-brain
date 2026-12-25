@@ -1,0 +1,7 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hem-second-brain",
+  "compatibility_date": "2026-12-01",
+  // Only app files for now. The server part (login, keys, limits) arrives in phase 2.
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+}

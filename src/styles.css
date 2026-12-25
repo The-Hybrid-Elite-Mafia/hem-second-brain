@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+@theme {
+  --color-app: #1c1c1c;
+  --color-panel: #242424;
+  --color-card: #2c2c2c;
+  --color-row: #303030;
+  --color-pill: #2c3838;
+  --color-line: #3c3c3c;
+  --color-gold: #d0ac70;
+  --color-teal: #60b4bc;
+  --color-main: #f2f2f2;
+  --color-quiet: #b4b4b4;
+  --font-sans: "Source Sans 3 Variable", system-ui, sans-serif;
+  --font-mono: "Source Code Pro Variable", ui-monospace, monospace;
+}
+
+/* Wide enough for a second pane. A phone turned sideways stays in the phone layout. */
+@custom-variant pc (@media (min-width: 1024px));
+/* Phone sideways with the keyboard up: only the note and its toolbar fit. */
+@custom-variant short (@media (max-height: 26rem));
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  background: var(--color-app);
+  color: var(--color-main);
+  font-family: var(--font-sans);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+:focus-visible {
+  outline: 2px solid var(--color-teal);
+  outline-offset: 2px;
+}
+
+/* ---- Editor ---- */
+.cm-editor {
+  font-size: 1.125rem;
+}
+.cm-editor.cm-focused {
+  outline: none;
+}
+.cm-editor .cm-scroller {
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  overflow: visible;
+}
+.cm-editor .cm-content {
+  padding: 0 0 40vh;
+  caret-color: var(--color-teal);
+  outline: none;
+}
+.cm-editor .cm-line {
+  padding: 0;
+}
+.cm-editor .cm-placeholder {
+  color: var(--color-quiet);
+}
+.cm-content ::selection,
+.cm-content::selection {
+  background: #35606a;
+}
+.cm-h {
+  font-weight: 600;
+  line-height: 1.35;
+}
+.cm-editor .cm-line.cm-h {
+  padding-top: 0.5em;
+}
+.cm-h1 { font-size: 1.6em; }
+.cm-h2 { font-size: 1.35em; }
+.cm-h3 { font-size: 1.2em; }
+.cm-h4, .cm-h5, .cm-h6 { font-size: 1.05em; }
+.cm-headmark { color: var(--color-gold); }
+.cm-strong { font-weight: 700; }
+.cm-em { font-style: italic; }
+.cm-strike { text-decoration: line-through; }
+.cm-code, .cm-codeline {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: var(--color-card);
+}
+.cm-code { border-radius: 4px; padding: 1px 3px; }
+.cm-tableline { font-family: var(--font-mono); font-size: 0.88em; }
+.cm-editor .cm-line.cm-quote { border-left: 3px solid var(--color-gold); padding-left: 12px; }
+.cm-rule { color: var(--color-quiet); }
+.cm-wikilink, .cm-link { color: var(--color-teal); cursor: pointer; }
+.cm-link { text-decoration: underline; text-underline-offset: 3px; }
+.cm-tag { color: var(--color-teal); background: var(--color-pill); border-radius: 10px; padding: 1px 6px; }
+.cm-bullet { color: var(--color-gold); display: inline-block; width: 0.7em; }
+.cm-check {
+  display: inline-block;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  vertical-align: -3px;
+  border: 2px solid var(--color-quiet);
+  border-radius: 5px;
+  cursor: pointer;
+}
+/* A bigger area to tap than the box you see. */
+.cm-check::before { content: ""; position: absolute; inset: -6px -8px -6px -16px; }
+.cm-check[aria-checked="true"] { background: var(--color-teal); border-color: var(--color-teal); }
+.cm-check[aria-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 1px;
+  width: 6px;
+  height: 11px;
+  border: solid var(--color-app);
+  border-width: 0 2.5px 2.5px 0;
+  transform: rotate(45deg);
+}
+
+.cm-editor .cm-tooltip {
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  font-family: var(--font-sans);
+  max-height: min(15.5rem, 45vh);
+  max-width: min(92vw, 460px);
+  min-width: 15rem;
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  min-height: 48px;
+  padding: 4px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.25;
+  font-size: 1.0625rem;
+  color: var(--color-main);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: #35484a;
+  color: var(--color-main);
+  box-shadow: inset 3px 0 0 var(--color-teal);
+}
+.cm-editor .cm-completionDetail { margin: 0; font-style: normal; font-size: 0.875rem; color: var(--color-quiet); }
+.cm-editor .cm-completionMatchedText { text-decoration: none; color: var(--color-teal); font-weight: 600; }

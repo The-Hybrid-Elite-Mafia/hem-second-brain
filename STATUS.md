@@ -2,6 +2,10 @@
 
 **Phase:** Step 0, the phone keyboard test. Built. Waiting for the test on the real phone.
 
+## Decided
+- Logos are locked: the badge is the app icon and opening screen, the flat crown goes next to the name and on the browser tab
+- The phone ask box is on every screen, as in the plan (phase 3)
+
 ## Tested
 In desktop Chromium at phone and PC sizes, on Cloudflare's local server, with simulated phone typing:
 - Words built letter by letter, autocorrect swaps, whole-word (swipe style) input, backspace, edits inside a word

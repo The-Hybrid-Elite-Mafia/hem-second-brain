@@ -13,8 +13,10 @@ const vaultSyntax: MarkdownConfig = {
   parseInline: [
     {
       name: "WikiLink",
+      // Links come before pictures here, so this also gets to ![[Note]] first.
       before: "Link",
       parse(cx, next, pos) {
+        if (next === 33 && cx.char(pos + 1) === 91 && cx.char(pos + 2) === 91) next = cx.char(++pos);
         if (next !== 91 || cx.char(pos + 1) !== 91) return -1;
         const m = /^\[\[([^[\]\n]+)\]\]/.exec(cx.slice(pos, cx.end));
         if (!m) return -1;

@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext, useSyncExternalStore } from "react";
+import type { Sync } from "../sync/engine";
 import type { Saver } from "../vault/saver";
 import type { Vault } from "../vault/vault";
 
@@ -6,6 +7,8 @@ import type { Vault } from "../vault/vault";
 export type Route = string;
 export const noteRoute = (path: string) => `/${path}`;
 export const isNote = (r: Route) => r.startsWith("/");
+/** The whole graph, or the part near one note. */
+export const graphRoute = (path?: string): Route => (path ? `graph/${path}` : "graph");
 export const searchRoute = (q: string) => `search/${q}`;
 
 export interface Overlay {
@@ -29,6 +32,7 @@ export interface Command {
 export interface UI {
   vault: Vault;
   saver: Saver;
+  sync: Sync;
   pc: boolean;
   open: (o: Overlay) => void;
   close: () => Promise<void>;

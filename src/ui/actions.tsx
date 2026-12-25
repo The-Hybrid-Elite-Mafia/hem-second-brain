@@ -8,6 +8,7 @@ import { type Incoming, readIncoming } from "../vault/zip";
 import { Capture } from "./Capture";
 import { noteRoute, type UI, useUI } from "./context";
 import { AddPlugins, FromTemplate, ImportReview, PickFolder, PickTemplate } from "./dialogs";
+import { Versions } from "./sync";
 import { Palette } from "./Palette";
 import { AskText, Confirm, RowButton } from "./parts";
 
@@ -139,6 +140,7 @@ export function makeActions(ui: UI) {
         const paths = await vault.restore(ids);
         ui.say(paths.length === 1 ? `Back in ${folderOf(paths[0]!) || "Vault"}: ${titleOf(paths[0]!)}` : `${paths.length} notes are back.`);
       }),
+    versions: (path: string) => ui.open({ title: `Older versions of ${titleOf(path)}`, side: "full", body: <Versions path={path} /> }),
     noteMenu: (path: string) =>
       ui.open({
         title: titleOf(path),

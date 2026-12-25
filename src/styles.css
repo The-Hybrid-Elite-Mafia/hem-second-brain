@@ -95,6 +95,10 @@ button {
 .cm-wikilink, .cm-link { color: var(--color-teal); cursor: pointer; }
 .cm-link { text-decoration: underline; text-underline-offset: 3px; }
 .cm-tag { color: var(--color-teal); background: var(--color-pill); border-radius: 10px; padding: 1px 6px; }
+.cm-picture { display: inline-block; max-width: 100%; cursor: pointer; }
+.cm-picture img { max-width: 100%; max-height: 60vh; border-radius: 8px; }
+.cm-file { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 48px; padding: 4px 14px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-card); color: var(--color-teal); cursor: pointer; text-align: left; }
+.cm-missing { color: var(--color-quiet); font-style: italic; }
 .cm-bullet { color: var(--color-gold); display: inline-block; width: 0.7em; }
 .cm-check {
   display: inline-block;
@@ -173,4 +177,6 @@ button {
 .reading table { border-collapse: collapse; }
 .reading th, .reading td { border: 1px solid var(--color-line); padding: 6px 12px; text-align: left; vertical-align: top; }
 .reading th { background: var(--color-card); font-weight: 600; }
+.reading .embed { border-left: 3px solid var(--color-teal); padding: 2px 0 2px 14px; }
+.reading .embed .reading { font-size: 1em; padding: 0; }
 .reading .sources { border-top: 1px solid var(--color-line); padding-top: 0.75em; margin-top: 2em; font-size: 0.95em; }

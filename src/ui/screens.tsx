@@ -1,6 +1,6 @@
 import { CircleAlert, Download, FileText, FolderInput, Keyboard, LayoutTemplate, ListPlus, MonitorDown, PlugZap, RotateCcw, Search, Trash2, Wrench } from "lucide-react";
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from "react";
-import { install, isInstalled, saveToDownloads, storageFacts, watchInstall } from "../device";
+import { install, isInstalled, saveToDownloads, storage, storageFacts, watchInstall } from "../device";
 import { localDate } from "../vault/head";
 import { folderOf, titleOf } from "../vault/note";
 import { search } from "../vault/search";
@@ -8,6 +8,8 @@ import { exportZip } from "../vault/zip";
 import { useActions } from "./actions";
 import { noteRoute, searchRoute, type UI, useUI, useVault } from "./context";
 import { DEFAULT_KEYS, keyProblem, keysOf } from "./hotkeys";
+import { FileList } from "./files";
+import { SyncPart } from "./sync";
 import { KeyboardTest } from "./KeyboardTest";
 import { BoxButton, Confirm, GoldButton, inputClass, RowButton } from "./parts";
 
@@ -182,11 +184,12 @@ export function BinScreen() {
 }
 
 export function exportVault(ui: UI) {
-  void ui.attempt(async () => {
+  return ui.attempt(async () => {
       const notes = ui.vault.notes;
       const name = `HEM Vault ${localDate(new Date())}.zip`;
-      saveToDownloads(name, exportZip(notes), "application/zip");
-      ui.say(`Made ${name} with ${notes.length} notes. Look in Downloads.`);
+      const files = (await Promise.all([...ui.vault.assets.keys()].map((p) => storage.readAsset(p)))).filter((f) => f !== undefined);
+      saveToDownloads(name, exportZip(notes, files), "application/zip");
+      ui.say(`Made ${name} with ${notes.length} notes${files.length ? ` and ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}. Look in Downloads.`);
     });
 }
 
@@ -210,14 +213,18 @@ export function SettingsScreen({ version }: { version: string }) {
           <ListPlus size={18} aria-hidden /> Add plugins from a list
         </BoxButton>
       </Part>
+      <SyncPart />
       <Part title="Backup">
-        <p className="text-quiet">Notes are only on this device for now. Export now and then to keep a copy somewhere else.</p>
-        <GoldButton onClick={() => exportVault(ui)}>
+        <p className="text-quiet">A zip holds every note, picture and file, and opens on any computer. Export now and then to keep a copy somewhere else.</p>
+        <GoldButton onClick={() => void exportVault(ui)}>
           <Download size={18} aria-hidden /> Export Vault as .zip
         </GoldButton>
         <BoxButton onClick={act.importNotes}>
           <FolderInput size={18} aria-hidden /> Import notes (.zip or .md)
         </BoxButton>
+      </Part>
+      <Part title="Pictures and files">
+        <FileList />
       </Part>
       <Part title="This device">
         {isInstalled() ? (

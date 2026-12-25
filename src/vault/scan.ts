@@ -45,6 +45,24 @@ export function findPart(body: string, part: string) {
   return headings(body).find((h) => plain(h.text) === plain(want))?.pos ?? -1;
 }
 
+/** The text a [[Note#Part]] embed shows: a heading with everything under it, or one block. Null when it isn't there. */
+export function partOf(body: string, part: string): string | null {
+  const from = findPart(body, part);
+  if (from < 0) return null;
+  if (part.split("#").at(-1)!.trim().startsWith("^")) {
+    const start = body.lastIndexOf("\n\n", from) + 1;
+    const stop = body.indexOf("\n\n", from);
+    const block = body.slice(start, stop < 0 ? body.length : stop);
+    // In a list, the block is only that line.
+    const own = /^\s*([-*+]|\d+[.)])\s/.test(body.slice(from)) ? body.slice(from).split("\n")[0]! : block;
+    return own.trim().replace(/\s\^[A-Za-z0-9-]+$/, "");
+  }
+  const all = headings(body);
+  const i = all.findIndex((h) => h.pos === from);
+  const end = all.slice(i + 1).find((h) => h.level <= all[i]!.level)?.pos ?? body.length;
+  return body.slice(from, end);
+}
+
 /** Rewrites link targets. `to` gets the target as written and returns the new one, or undefined to leave it. */
 export function rewriteLinks(text: string, to: (target: string) => string | undefined) {
   const masked = maskCode(text);

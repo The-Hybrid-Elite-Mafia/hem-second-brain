@@ -138,6 +138,7 @@ function memory(files: Record<string, string> = {}) {
     },
     listFiles: async () => [...f.values()],
     listBin: async () => [...bin.values()],
+    listAssets: async () => [],
     getSetting: async <T>(k: string) => settings.get(k) as T | undefined,
     setSetting: async (k: string, v: unknown) => void settings.set(k, v),
   } satisfies Store & Record<string, unknown>;

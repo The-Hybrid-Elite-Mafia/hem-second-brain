@@ -1,7 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "hem-second-brain",
+  "main": "server/index.ts",
   "compatibility_date": "2026-12-01",
-  // Only app files for now. The server part (login, keys, limits) arrives in phase 2.
-  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+  "assets": { "directory": "./dist", "not_found_handling": "404-page", "run_worker_first": ["/api/*"] },
+  // Logins and wrong guesses. This kind works on the free plan; past its limits it gives errors, not a bill.
+  "durable_objects": { "bindings": [{ "name": "GATE", "class_name": "Gate" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Gate"] }],
+  // Two secrets are added by hand in Cloudflare and are never in this repo: ACCESS_KEY and GITHUB_TOKEN.
+  "vars": { "NOTES_REPO": "The-Hybrid-Elite-Mafia/hem-second-brain-notes" }
 }

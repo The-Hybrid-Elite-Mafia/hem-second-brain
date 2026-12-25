@@ -1,12 +1,14 @@
 import type { Nodes, Parent, Root, RootContent, Table } from "mdast";
-import { Fragment, type ReactNode, useMemo } from "react";
+import { Fragment, type ReactNode, useId, useMemo } from "react";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { openLink } from "../device";
 import { linkTarget } from "../vault/note";
-import { isTag } from "../vault/scan";
-import { searchRoute, useUI } from "./context";
+import { isFileName } from "../sync/files";
+import { isTag, partOf } from "../vault/scan";
+import { noteRoute, searchRoute, useUI, useVault } from "./context";
+import { Picture } from "./files";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -14,8 +16,9 @@ const parser = unified().use(remarkParse).use(remarkGfm);
  * Reading view. It builds the page piece by piece from the Markdown and never inserts HTML,
  * so code hidden in a note can't run. HTML in a note shows as plain text.
  */
-export function Reading({ body, onToggle }: { body: string; onToggle: (pos: number) => void }) {
+export function Reading({ body, onToggle, from, trail = [] }: { body: string; /** The note itself, so it isn't shown inside itself. */ from?: string; onToggle?: (pos: number) => void; /** The notes this one is shown inside of. */ trail?: string[] }) {
   const ui = useUI();
+  const page = useId();
   const tree = useMemo(() => parser.parse(body) as Root, [body]);
   const notes = useMemo(() => {
     const order: string[] = [];
@@ -44,6 +47,7 @@ export function Reading({ body, onToggle }: { body: string; onToggle: (pos: numb
             #{m[2]}
           </button>,
         );
+      else if (m[0].startsWith("!") && isFileName(linkTarget(m[1]!).note)) out.push(<Picture key={m.index} name={linkTarget(m[1]!).note} />);
       else {
         const { note, part, shown } = linkTarget(m[1]!);
         out.push(
@@ -90,12 +94,16 @@ export function Reading({ body, onToggle }: { body: string; onToggle: (pos: numb
     switch (n.type) {
       case "text":
         return text(n.value);
-      case "paragraph":
+      case "paragraph": {
+        const whole = body.slice(n.position?.start.offset, n.position?.end.offset);
+        const embed = /^\s*!\[\[([^[\]\n]+)\]\]\s*$/.exec(whole)?.[1];
+        if (embed && !isFileName(linkTarget(embed).note)) return <Embed inside={embed} from={from} trail={trail} />;
         return <p>{kids(n)}</p>;
+      }
       case "heading": {
         const H = `h${Math.min(n.depth + 1, 6)}` as "h2";
         return (
-          <H data-pos={n.position?.start.offset} className={`cm-h cm-h${n.depth}`}>
+          <H data-pos={trail.length ? undefined : n.position?.start.offset} className={`cm-h cm-h${n.depth}`}>
             <span className="cm-headmark" aria-hidden>{"#".repeat(n.depth)} </span>
             {kids(n)}
           </H>
@@ -129,7 +137,7 @@ export function Reading({ body, onToggle }: { body: string; onToggle: (pos: numb
         const box = body.slice(from, n.position!.end.offset).search(/\[[ xX]\]/);
         return (
           <li className="task">
-            <button type="button" role="checkbox" aria-checked={n.checked} aria-label={n.checked ? "Done" : "Not done"} className="cm-check" onClick={() => onToggle(from + box + 1)} />
+            <button type="button" role="checkbox" aria-checked={n.checked} aria-label={n.checked ? "Done" : "Not done"} disabled={!onToggle} className="cm-check" onClick={() => onToggle?.(from + box + 1)} />
             <div>{kids(n)}</div>
           </li>
         );
@@ -146,7 +154,7 @@ export function Reading({ body, onToggle }: { body: string; onToggle: (pos: numb
       case "footnoteReference": {
         const i = notes.order.indexOf(n.identifier) + 1;
         return (
-          <a href="#" className="cm-wikilink" aria-label={`Source ${i}`} onClick={(e) => (e.preventDefault(), document.getElementById(`source-${i}`)?.scrollIntoView({ block: "center" }))}>
+          <a href="#" className="cm-wikilink" aria-label={`Source ${i}`} onClick={(e) => (e.preventDefault(), document.getElementById(`${page}source-${i}`)?.scrollIntoView({ block: "center" }))}>
             [{i}]
           </a>
         );
@@ -157,17 +165,44 @@ export function Reading({ body, onToggle }: { body: string; onToggle: (pos: numb
   }
 
   return (
-    <article className="reading" aria-label="Note">
+    <article className="reading" aria-label={trail.length ? undefined : "Note"}>
       {kids(tree)}
       {notes.order.some((id) => notes.defs.has(id)) && (
         <ol className="sources">
           {notes.order.map((id, i) => (
-            <li key={id} id={`source-${i + 1}`}>
+            <li key={id} id={`${page}source-${i + 1}`}>
               {notes.defs.has(id) ? kids(notes.defs.get(id)!) : "This source is missing from the note."}
             </li>
           ))}
         </ol>
       )}
     </article>
+  );
+}
+
+/** One note, or a part of it, shown inside another. */
+function Embed({ inside, from, trail }: { inside: string; from?: string; trail: string[] }) {
+  const ui = useUI();
+  const vault = useVault();
+  const { entry, name, part } = vault.resolve(inside);
+  const id = `${entry?.path ?? ""}#${part ?? ""}`;
+  const body = entry && (part ? partOf(entry.body, part) : entry.body);
+  const why = !entry
+    ? `There is no note called "${name}" yet.`
+    : body === null
+      ? `"${entry.title}" has no part called "${part}".`
+      : id === from || trail.includes(id) || trail.length > 3
+        ? `"${entry.title}" isn't shown again inside itself.`
+        : undefined;
+  return (
+    <section className="embed" aria-label={`From ${entry?.title ?? name}`}>
+      {entry ? (
+        <a href="#" className="cm-wikilink" onClick={(e) => (e.preventDefault(), ui.go(noteRoute(entry.path), { newTab: e.ctrlKey || e.metaKey, part }))}>
+          {entry.title}
+          {part && ` › ${part.replace(/^\^/, "")}`}
+        </a>
+      ) : null}
+      {why ? <p className="text-quiet">{why}</p> : <Reading body={body!} from={from} trail={[...trail, id]} />}
+    </section>
   );
 }

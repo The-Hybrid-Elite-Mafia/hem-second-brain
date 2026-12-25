@@ -1,5 +1,6 @@
 import { type Fields, readFields } from "./head";
 import { splitNote, titleOf } from "./note";
+import { linksIn } from "./links";
 import { headings, type Heading, inlineTags } from "./scan";
 
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x) => x !== null).map(String) : typeof v === "string" && v ? [v] : []);
@@ -12,6 +13,7 @@ export class Entry {
   private t?: string[];
   private h?: Heading[];
   private l?: string;
+  private k?: ReturnType<typeof linksIn>;
 
   constructor(readonly path: string, readonly text: string, readonly savedAt: number) {
     this.title = titleOf(path);
@@ -43,6 +45,9 @@ export class Entry {
   }
   get headings() {
     return (this.h ??= headings(this.body));
+  }
+  get links() {
+    return (this.k ??= linksIn(this.text));
   }
   get lower() {
     return (this.l ??= this.text.toLowerCase());

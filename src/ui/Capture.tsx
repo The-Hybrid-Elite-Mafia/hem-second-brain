@@ -55,7 +55,7 @@ export function Capture() {
       note.current.path = ui.vault.create("Inbox", name, `${full}${value}\n`);
     }
     // The note itself may not exist yet. The copy is there at once.
-    drafts.keep(note.current.name!, `${note.current.head}\n${value}\n`);
+    drafts.keep(note.current.name!, `${note.current.head}\n${value}\n`, ui.vault.entries.get(note.current.name!)?.text ?? null);
     note.current.path.then(
       (path) => ui.saver.changed(path, () => `${note.current.head}\n${latest.current}\n`),
       (e) => {

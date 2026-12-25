@@ -1,9 +1,10 @@
-import { ArrowLeft, ArrowRight, BookOpen, Check, CircleAlert, Code, Ellipsis, FolderTree, House, ListTree, LoaderCircle, Menu, PanelLeft, PanelRight, Pencil, Plus, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, CircleAlert, CloudOff, Code, Ellipsis, FolderTree, House, ListTree, LoaderCircle, Menu, PanelLeft, PanelRight, Pencil, Plus, Search, Waypoints, X } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useSyncExternalStore } from "react";
 import { folderOf, titleOf } from "../vault/note";
 import { useActions } from "./actions";
 import { routeTitle, type SaveLight, type Tab } from "./App";
-import { isNote, type Route, useUI, useVault } from "./context";
+import { graphRoute, isNote, type Route, useUI, useVault } from "./context";
+import { SYNC_TEXT, SyncBanner, useSync } from "./sync";
 import type { Mode } from "./NoteView";
 import { IconButton, RowButton } from "./parts";
 
@@ -18,15 +19,20 @@ interface FrameProps {
 }
 
 const STATES = {
+  // Shown while sync is off.
   saved: { Icon: Check, text: "Saved on this device" },
   saving: { Icon: LoaderCircle, text: "Saving" },
   failed: { Icon: CircleAlert, text: "Not saved. Trying again" },
 };
 function Saved({ light, className = "" }: { light: SaveLight; className?: string }) {
   const s = useSyncExternalStore(light.subscribe, light.get);
-  const { Icon, text } = STATES[s];
+  const { state } = useSync();
+  const own = STATES[s];
+  // Once it's safe on the device, the line is about GitHub.
+  const Icon = s !== "saved" ? own.Icon : state === "syncing" ? LoaderCircle : state === "offline" ? CloudOff : /^Needs you/.test(SYNC_TEXT[state]) ? CircleAlert : Check;
+  const text = s === "saved" ? SYNC_TEXT[state] : own.text;
   return (
-    <p data-save={s} className={`flex min-w-0 items-center gap-1 text-quiet ${className}`}>
+    <p data-save={s} data-sync={state} className={`flex min-w-0 items-center gap-1 text-quiet ${className}`}>
       <Icon size={14} aria-hidden className={`shrink-0 ${s === "failed" ? "text-gold" : ""}`} />
       <span className="truncate">{text}</span>
     </p>
@@ -42,7 +48,7 @@ const MODES: [Mode, string, typeof Pencil][] = [
 function NoteMenu({ route, mode, setMode }: { route: Route; mode: Mode; setMode: (m: Mode) => void }) {
   const ui = useUI();
   const run = (r: () => void) => () => void ui.close().then(r);
-  const want = isNote(route) ? ["insert", "property", "rename", "move", "delete"] : [];
+  const want = isNote(route) ? ["insert", "attach", "property", "versions", "neargraph", "rename", "move", "delete"] : [];
   const rows = ui.commands().filter((c) => [...want, "export", "settings"].includes(c.id) && c.when !== false);
   return (
     <div className="overflow-y-auto p-2">
@@ -73,12 +79,16 @@ const keepsTouch = (el: Element | null): boolean => {
   return false;
 };
 
+/** So the Graph button starts near the note you were just in. */
+const lastNote: { path?: string } = {};
+
 export function PhoneFrame({ route, mode, setMode, light, middle, left, outline, keyboardUp }: FrameProps & { keyboardUp: boolean }) {
   const ui = useUI();
   const act = useActions();
   const touch = useRef<{ x: number; y: number; top: boolean; at: number }>(undefined);
+  if (isNote(route)) lastNote.path = route.slice(1);
   const folders = () => ui.open({ title: "Notes", side: "left", body: left });
-  const openOutline = () => ui.open({ title: "Outline", side: "right", body: outline });
+  const openOutline = () => ui.open({ title: "Links and outline", side: "right", body: outline });
   return (
     <>
       <header className="flex shrink-0 items-center border-b border-line bg-panel px-[4px] short:hidden">
@@ -91,7 +101,7 @@ export function PhoneFrame({ route, mode, setMode, light, middle, left, outline,
           <Saved light={light} className="text-[length:min(0.875rem,5vw)] leading-snug" />
         </div>
         {isNote(route) && (
-          <IconButton label="Outline" onClick={openOutline}>
+          <IconButton label="Links and outline" onClick={openOutline}>
             <ListTree size={22} aria-hidden />
           </IconButton>
         )}
@@ -99,6 +109,7 @@ export function PhoneFrame({ route, mode, setMode, light, middle, left, outline,
           <Ellipsis size={22} aria-hidden />
         </IconButton>
       </header>
+      <SyncBanner />
       <main
         data-swipe
         className="flex min-h-0 flex-1 flex-col"
@@ -135,6 +146,7 @@ export function PhoneFrame({ route, mode, setMode, light, middle, left, outline,
             {([
               ["Home", House, () => ui.go("home"), route === "home"],
               ["Notes", FolderTree, folders, false],
+              ["Graph", Waypoints, () => ui.go(graphRoute(isNote(route) ? route.slice(1) : lastNote.path)), route.startsWith("graph")],
               ["New", Plus, act.capture, false],
             ] as const).map(([name, Icon, run, on]) => (
               <button key={name} type="button" onClick={run} aria-current={on ? "page" : undefined} className="flex min-h-[56px] flex-1 flex-col items-center justify-center text-quiet aria-[current]:text-gold">
@@ -241,10 +253,11 @@ export function PcFrame({ route, mode, setMode, light, middle, left, outline, ta
                 <Plus size={18} aria-hidden />
               </IconButton>
             </div>
-            <IconButton label={panels.right ? "Hide the outline" : "Show the outline"} onClick={() => setPanels({ right: !panels.right })}>
+            <IconButton label={panels.right ? "Hide links and outline" : "Show links and outline"} onClick={() => setPanels({ right: !panels.right })}>
               <PanelRight size={18} aria-hidden />
             </IconButton>
           </div>
+          <SyncBanner />
           <div className="flex shrink-0 items-center gap-1 border-b border-line px-2">
             <IconButton label="Back" onClick={() => history.back()}>
               <ArrowLeft size={18} aria-hidden />
@@ -278,8 +291,8 @@ export function PcFrame({ route, mode, setMode, light, middle, left, outline, ta
         </main>
         {panels.right && (
           <>
-            <Divider label="Width of the outline" width={panels.rightWidth} set={(rightWidth) => setPanels({ rightWidth })} dir={-1} />
-            <aside aria-label="Outline panel" style={{ width: panels.rightWidth }} className="flex min-h-0 shrink-0 flex-col bg-panel">
+            <Divider label="Width of the right panel" width={panels.rightWidth} set={(rightWidth) => setPanels({ rightWidth })} dir={-1} />
+            <aside aria-label="Links and outline" style={{ width: panels.rightWidth }} className="flex min-h-0 shrink-0 flex-col bg-panel">
               {outline}
             </aside>
           </>

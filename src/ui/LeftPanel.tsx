@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Ellipsis, FilePlus, FileText, Folder, FolderOpen, FolderPlus, House, Search, Settings, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, FilePlus, FileText, Folder, FolderOpen, FolderPlus, House, Search, Settings, Trash2, Waypoints } from "lucide-react";
 import { type DragEvent, useMemo, useState } from "react";
 import { folderOf, join, titleOf } from "../vault/note";
 import { noteRoute, type Route, searchRoute, useUI, useVault } from "./context";
@@ -33,8 +33,8 @@ export function LeftPanel({ route }: { route: Route }) {
         <Tree route={route} />
         <TagList />
       </div>
-      <nav aria-label="More" className="flex shrink-0 flex-wrap border-t border-line p-1">
-        {([["home", "Home", House], ["bin", "Bin", Trash2], ["settings", "Settings", Settings]] as const).map(([r, name, Icon]) => (
+      <nav aria-label="More" className="grid shrink-0 grid-cols-2 border-t border-line p-1">
+        {([["home", "Home", House], ["graph", "Graph", Waypoints], ["bin", "Bin", Trash2], ["settings", "Settings", Settings]] as const).map(([r, name, Icon]) => (
           <button key={r} type="button" aria-current={route === r ? "page" : undefined} onClick={() => ui.go(r)} className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-lg px-1 hover:bg-row aria-[current]:bg-row pc:min-h-10">
             <Icon size={18} aria-hidden /> {name}
           </button>

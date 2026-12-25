@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { askToKeepData, becomeOnlyCopy, drafts, onLeaving, openLink, startOffline, storage } from "../device";
+import { askToKeepData, becomeOnlyCopy, deviceName, drafts, onLeaving, onReturn, openLink, startOffline, storage } from "../device";
 import type { EditorHooks } from "../editor/setup";
+import { api } from "../sync/api";
+import { Sync } from "../sync/engine";
 import { splitNote, titleOf } from "../vault/note";
 import { headings } from "../vault/scan";
 import { Saver, type SaveState } from "../vault/saver";
@@ -8,8 +10,11 @@ import { starterNotes } from "../vault/starters";
 import { templateFiles } from "../vault/templates";
 import { Refused, Vault } from "../vault/vault";
 import { makeActions } from "./actions";
-import { type Command, isNote, noteRoute, type Overlay, type Route, searchRoute, type UI, UIContext, usePc, useUI, useVault } from "./context";
+import { type Command, graphRoute, isNote, noteRoute, type Overlay, type Route, searchRoute, type UI, UIContext, usePc, useUI, useVault } from "./context";
 import { DEFAULT_KEYS, keysOf } from "./hotkeys";
+import { GraphScreen } from "./graph";
+import { Links } from "./Links";
+import { ConflictScreen } from "./sync";
 import { KeyboardTest } from "./KeyboardTest";
 import { type Mode, type NoteHandle, NoteView, useKeyboardUp } from "./NoteView";
 import { Opening } from "./Opening";
@@ -30,17 +35,17 @@ interface Spot {
   overlay?: boolean;
 }
 
-const SCREENS = ["home", "settings", "bin"];
+const SCREENS = ["home", "settings", "bin", "graph", "conflicts"];
 const hashFor = (r: Route) => `#${r.split("/").map(encodeURIComponent).join("/")}`;
 function routeFromHash(): Route | undefined {
   try {
     const r = decodeURIComponent(location.hash.slice(1));
-    if (r.startsWith("/") || r.startsWith("search/") || SCREENS.includes(r)) return r;
+    if (r.startsWith("/") || r.startsWith("search/") || r.startsWith("graph/") || SCREENS.includes(r)) return r;
   } catch {
     // A mangled address opens the home screen.
   }
 }
-export const routeTitle = (r: Route) => (isNote(r) ? titleOf(r) : r.startsWith("search/") ? "Search" : r[0]!.toUpperCase() + r.slice(1));
+export const routeTitle = (r: Route) => (isNote(r) ? titleOf(r) : r.startsWith("search/") ? "Search" : r.startsWith("graph") ? "Graph" : r === "conflicts" ? "Pick a version" : r[0]!.toUpperCase() + r.slice(1));
 const spot = () => (history.state ?? {}) as Spot;
 
 /** Save state changes often while typing, so it lives outside the big component. */
@@ -61,7 +66,9 @@ export class SaveLight {
 
 const light = new SaveLight();
 const vault = new Vault(storage);
-const saver = new Saver((path, text) => vault.write(path, text), light.set, 300, 1000, 3000, drafts);
+const saver = new Saver((path, text) => vault.write(path, text), light.set, 300, 1000, 3000, { keep: (p, t) => drafts.keep(p, t, vault.entries.get(p)?.text ?? null), drop: drafts.drop });
+
+const sync = new Sync(vault, saver, storage, api, deviceName);
 
 export function App() {
   const [stage, setStage] = useState<"opening" | "waiting" | "failed" | "ready">("opening");
@@ -96,6 +103,7 @@ export function App() {
     const ui: UI = {
       vault,
       saver,
+      sync,
       pc,
       hotkeys,
       open: (o) => {
@@ -145,6 +153,7 @@ export function App() {
       say: (text, action) => setToast({ text, action }),
       attempt: async (run) => {
         try {
+          // A sync that is putting notes away right now goes first.
           if (!(await saver.flush())) throw new Refused("The open note isn't saved yet. Free some space on the device and try again.");
           await run();
           return true;
@@ -191,19 +200,24 @@ export function App() {
         { id: "source", name: mode === "source" ? "Leave Source mode" : "Source mode", run: () => setMode(mode === "source" ? "live" : "source"), when: onNote },
         { id: "property", name: "Add a property", run: () => note.current?.addProperty(), when: Boolean(edit) },
         { id: "insert", name: "Insert a template", run: () => edit && act.insertTemplate(edit, (t) => note.current?.insert(t), titleOf(path)), when: Boolean(edit) },
+        { id: "attach", name: "Add a picture or file", run: () => note.current?.attach(), when: onNote },
+        { id: "versions", name: "Older versions of this note", run: () => act.versions(path), when: onNote },
+        { id: "graph", name: "Graph of the whole vault", run: () => ui.go("graph") },
+        { id: "neargraph", name: "Graph near this note", run: () => ui.go(graphRoute(path)), when: onNote },
+        { id: "sync", name: "Sync now", run: () => void sync.now(), when: !["off", "login", "backup"].includes(sync.view.state) },
         { id: "save", name: "Save now", run: () => void saver.flush().then((ok) => ui.say(ok ? "Saved on this device." : "Not saved yet. Trying again.")) },
         { id: "rename", name: "Rename this note", run: () => act.renameNote(path), when: onNote },
         { id: "move", name: "Move this note", run: () => act.pickFolder(path), when: onNote },
         { id: "delete", name: "Delete this note", run: () => act.deleteNote(path), when: onNote },
         { id: "folder", name: "New folder", run: () => act.newFolder("") },
         { id: "left", name: panels.left ? "Hide the left panel" : "Show the left panel", run: () => setPanels({ left: !now.current.panels.left }), when: pc },
-        { id: "right", name: panels.right ? "Hide the outline" : "Show the outline", run: () => setPanels({ right: !now.current.panels.right }), when: pc },
+        { id: "right", name: panels.right ? "Hide links and outline" : "Show links and outline", run: () => setPanels({ right: !now.current.panels.right }), when: pc },
         { id: "closetab", name: "Close this tab", run: () => closeTab(now.current.active), when: pc && now.current.tabs.length > 1 },
         { id: "home", name: "Home", run: () => ui.go("home") },
         { id: "rig", name: "My Rig", run: act.myRig },
         { id: "bin", name: "Bin", run: () => ui.go("bin") },
         { id: "settings", name: "Settings", run: () => ui.go("settings") },
-        { id: "export", name: "Export Vault as .zip", run: () => exportVault(ui) },
+        { id: "export", name: "Export Vault as .zip", run: () => void exportVault(ui) },
         { id: "import", name: "Import notes", run: act.importNotes },
         { id: "keyboard", name: "Keyboard test", run: () => ui.open({ title: "Keyboard test", side: "full", body: <KeyboardTest /> }) },
       ];
@@ -253,10 +267,9 @@ export function App() {
       await vault.load();
       // Words from a page that closed before its save was done. A copy goes away only after it's really saved.
       const back = drafts.list();
-      const found = back.filter((d) => vault.entries.get(d.path)?.text !== d.text);
-      if (found.length) await vault.recover(found);
+      const found = await vault.recover(back);
       for (const d of back) drafts.drop(d.path);
-      if (found.length) setToast({ text: `Got back the last words you typed in ${found.map((d) => titleOf(d.path)).join(", ")}.` });
+      if (found.length) setToast({ text: `Got back the last words you typed in ${found.map(titleOf).join(", ")}.` });
       const [savedTabs, keys, savedPanels] = await Promise.all([
         storage.getSetting<{ tabs: Tab[]; active: string }>("tabs"),
         storage.getSetting<Record<string, string>>("hotkeys"),
@@ -277,14 +290,21 @@ export function App() {
       // The logo stays up for a moment, but never longer than one second from the start.
       setTimeout(() => setStage("ready"), Math.max(0, 1000 - (performance.now() - started)));
       void askToKeepData();
+      void storage.dropSnapshots(Date.now() - 7 * 86_400_000);
+      void sync.start();
     })().catch((e) => {
       console.error(e);
       setProblem(String((e as Error)?.message ?? e));
       setStage("failed");
     });
     startOffline((use) => setUpdate({ use }));
-    return onLeaving(() => void saver.flush());
+    return onLeaving(() => void saver.flush().then(() => sync.now()));
   }, []);
+  useEffect(() => {
+    if (stage !== "ready") return;
+    sync.onMoved = (moves) => ui.moved(moves);
+    return onReturn(() => void sync.now());
+  }, [stage, ui]);
 
   useEffect(() => {
     const onMove = async () => {
@@ -366,7 +386,7 @@ export function App() {
     );
 
   const middle = <Middle route={route} mode={mode} hooks={hooks} handle={note} arriving={arriving} fresh={fresh === route} keyboardUp={keyboardUp} />;
-  const outline = <Outline route={route} jump={(pos) => void ui.close().then(() => note.current?.jump({ pos }))} />;
+  const outline = <SidePanel route={route} jump={(pos) => void ui.close().then(() => note.current?.jump({ pos }))} />;
   const frame = { route, mode, setMode: (m: Mode) => void setMode(m), light, middle, outline, left: <LeftPanel route={route} /> };
   return (
     <UIContext.Provider value={ui}>
@@ -427,7 +447,7 @@ interface MiddleProps {
 function Middle({ route, mode, hooks, handle, arriving, fresh, keyboardUp }: MiddleProps) {
   const vault = useVault();
   const entry = isNote(route) ? vault.entries.get(route.slice(1)) : undefined;
-  const key = entry && `${mode}:${entry.path}:${vault.outside.get(entry.path) ?? 0}`;
+  const key = entry && `${mode}:${entry.path}`;
   useEffect(() => {
     const a = arriving.current;
     arriving.current = undefined;
@@ -438,19 +458,38 @@ function Middle({ route, mode, hooks, handle, arriving, fresh, keyboardUp }: Mid
   }, [key]);
   if (entry) return <NoteView key={key} entry={entry} mode={mode} hooks={hooks} handle={handle} startOpen={fresh && entry.type !== "note"} keyboardUp={keyboardUp} />;
   if (route.startsWith("search/")) return <SearchScreen start={route.slice(7)} />;
+  if (route.startsWith("graph")) return <GraphScreen key={route} path={route.slice(6) || undefined} />;
+  if (route === "conflicts") return <ConflictScreen />;
   if (route === "bin") return <BinScreen />;
   if (route === "settings") return <SettingsScreen version={__VERSION__} />;
   return <HomeScreen />;
 }
 
+/** Links and Outline, as two tabs. The last one used comes back. */
+let lastSide: "links" | "outline" = "links";
+function SidePanel({ route, jump }: { route: Route; jump: (pos: number) => void }) {
+  const ui = useUI();
+  const [side, setSide] = useState(lastSide);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div role="group" aria-label="Show" className="flex shrink-0 border-b border-line">
+        {(["links", "outline"] as const).map((s) => (
+          <button key={s} type="button" aria-pressed={side === s} onClick={() => setSide((lastSide = s))} className="min-h-12 flex-1 border-b-2 border-transparent text-quiet aria-pressed:border-gold aria-pressed:text-main pc:min-h-10">
+            {s === "links" ? "Links" : "Outline"}
+          </button>
+        ))}
+      </div>
+      {side === "links" ? <Links path={isNote(route) ? route.slice(1) : undefined} open={(p, pos) => ui.go(noteRoute(p), pos >= 0 ? { pos } : {})} /> : <Outline route={route} jump={jump} />}
+    </div>
+  );
+}
+
 function Outline({ route, jump }: { route: Route; jump: (pos: number) => void }) {
   const vault = useVault();
-  const { pc } = useUI();
   const entry = isNote(route) ? vault.entries.get(route.slice(1)) : undefined;
   const list = entry ? headings(splitNote(entry.text).body) : [];
   return (
     <nav aria-label="Outline" className="min-h-0 flex-1 overflow-y-auto p-2">
-      {pc && <h2 className="px-2 py-1 text-sm font-semibold text-quiet">Outline</h2>}
       {list.length === 0 && <p className="px-2 py-1 text-quiet">{entry ? "No headings in this note." : "Open a note to see its headings."}</p>}
       <ul>
         {list.map((h) => (

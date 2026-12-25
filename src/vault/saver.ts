@@ -12,6 +12,7 @@ export class Saver {
   private timer?: ReturnType<typeof setTimeout>;
   private firstChange = 0;
   private running?: Promise<void>;
+  private held?: Promise<void>;
   private noCopy = new Set<string>();
 
   constructor(
@@ -32,6 +33,32 @@ export class Saver {
     this.later(Math.max(0, Math.min(this.pause, this.firstChange + this.longest - Date.now())));
   }
 
+  /** Nothing gets written until the returned function runs. Typing goes on, and its backup copies too. */
+  hold() {
+    let go = () => {};
+    const wait = new Promise<void>((r) => (go = r));
+    this.held = wait;
+    return () => {
+      if (this.held === wait) this.held = undefined;
+      go();
+    };
+  }
+  /** Takes over text that was typed into a note that isn't there any more. */
+  take(path: string) {
+    const text = this.jobs.get(path)?.();
+    this.jobs.delete(path);
+    return text;
+  }
+  done(path: string) {
+    if (!this.jobs.has(path)) this.backup?.drop(path);
+    if (!this.busy) this.onState("saved");
+  }
+
+  /** Something is still on its way to the storage. */
+  get busy() {
+    return this.jobs.size > 0 || Boolean(this.running);
+  }
+
   /** True when closing the page this moment would lose nothing. */
   get safe() {
     return [...this.jobs.keys()].every((p) => !this.noCopy.has(p));
@@ -40,7 +67,7 @@ export class Saver {
   /** Saves now. Resolves true only when nothing is left unsaved. */
   async flush(): Promise<boolean> {
     clearTimeout(this.timer);
-    while (this.running) await this.running;
+    while (this.running || this.held) await (this.running ?? this.held);
     if (this.jobs.size) {
       this.running = this.run().finally(() => (this.running = undefined));
       await this.running;

@@ -1,6 +1,7 @@
 import { FileUp, LayoutTemplate } from "lucide-react";
 import { useState } from "react";
 import { pickFiles } from "../device";
+import { gitSha, typeOf } from "../sync/files";
 import type { Entry } from "../vault/entry";
 import type { Fields } from "../vault/head";
 import { folderOf, isGoodName } from "../vault/note";
@@ -145,12 +146,12 @@ export function AddPlugins() {
 export function ImportReview({ incoming }: { incoming: Incoming }) {
   const ui = useUI();
   const vault = useVault();
-  const { notes, skipped } = incoming;
+  const { notes, files, skipped } = incoming;
   const folders = [...new Set(notes.map((n) => folderOf(n.path) || "Vault"))];
   return (
     <div className="flex flex-col gap-4 overflow-y-auto p-4">
       <p>
-        {notes.length ? `Found ${notes.length} ${notes.length === 1 ? "note" : "notes"} for: ${folders.slice(0, 6).join(", ")}${folders.length > 6 ? ` and ${folders.length - 6} more folders` : ""}.` : "Found no notes to add."} Your files stay as they are, and
+        {notes.length ? `Found ${notes.length} ${notes.length === 1 ? "note" : "notes"} for: ${folders.slice(0, 6).join(", ")}${folders.length > 6 ? ` and ${folders.length - 6} more folders` : ""}.` : "Found no notes to add."}{files.length > 0 && ` Also ${files.length} ${files.length === 1 ? "picture or file" : "pictures and files"}.`} Your files stay as they are, and
         no note here gets replaced.
       </p>
       {skipped.length > 0 && (
@@ -169,16 +170,17 @@ export function ImportReview({ incoming }: { incoming: Incoming }) {
         data-first
         onClick={() =>
           void ui.close().then(() =>
-            notes.length
+            notes.length || files.length
               ? ui.attempt(async () => {
+                  const got = await vault.importAssets(await Promise.all(files.map(async (f) => ({ path: f.path, bytes: f.bytes.slice().buffer, size: f.bytes.length, type: typeOf(f.path)!, sha: await gitSha(f.bytes) }))));
                   const r = await vault.importNotes(notes);
-                  ui.say([`${r.added} added.`, r.same && `${r.same} were already here.`, r.renamed && `${r.renamed} got "(imported)" in the name because a different note had it.`].filter(Boolean).join(" "));
+                  ui.say([`${r.added} added.`, got && `${got} ${got === 1 ? "picture or file" : "pictures and files"} added.`, r.same && `${r.same} were already here.`, r.renamed && `${r.renamed} got "(imported)" in the name because a different note had it.`].filter(Boolean).join(" "));
                 })
               : undefined,
           )
         }
       >
-        {notes.length ? "Add them" : "OK"}
+        {notes.length || files.length ? "Add them" : "OK"}
       </GoldButton>
     </div>
   );

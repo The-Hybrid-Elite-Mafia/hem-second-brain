@@ -16,7 +16,32 @@ export interface BinItem {
   deletedAt: number;
 }
 
+/** What GitHub had for a file at the last sync. Notes keep their text, because merging starts from it. */
+export interface SyncedRow {
+  path: string;
+  sha: string;
+  text?: string;
+}
+/** A picture or PDF in Attachments/. */
+export interface Asset {
+  path: string;
+  sha: string;
+  size: number;
+  type: string;
+}
+export interface Snapshot {
+  id?: number;
+  path: string;
+  text: string;
+  at: number;
+  /** The note's id, so its older copies are still found after a rename. */
+  note?: string;
+}
+
 interface Schema extends DBSchema {
+  synced: { key: string; value: SyncedRow };
+  assets: { key: string; value: Asset & { bytes: ArrayBuffer } };
+  snapshots: { key: number; value: Snapshot; indexes: { path: string; at: number } };
   files: { key: string; value: StoredFile };
   settings: { key: string; value: unknown };
   bin: { key: string; value: BinItem };
@@ -24,13 +49,20 @@ interface Schema extends DBSchema {
 
 let db: Promise<IDBPDatabase<Schema>> | undefined;
 const open = () =>
-  (db ??= openDB<Schema>("hem-second-brain", 2, {
+  (db ??= openDB<Schema>("hem-second-brain", 3, {
     upgrade(d, from) {
       if (from < 1) {
         d.createObjectStore("files", { keyPath: "path" });
         d.createObjectStore("settings");
       }
       if (from < 2) d.createObjectStore("bin", { keyPath: "id" });
+      if (from < 3) {
+        d.createObjectStore("synced", { keyPath: "path" });
+        d.createObjectStore("assets", { keyPath: "path" });
+        const s = d.createObjectStore("snapshots", { keyPath: "id", autoIncrement: true });
+        s.createIndex("path", "path");
+        s.createIndex("at", "at");
+      }
     },
     // Lets a newer version of the app, opened in another tab, update the storage.
     blocking(_c, _b, e) {
@@ -53,6 +85,12 @@ export interface Batch {
   remove?: string[];
   toBin?: BinItem[];
   fromBin?: string[];
+  /** Older copies to keep for a week. */
+  snapshots?: Snapshot[];
+  synced?: SyncedRow[];
+  unsynced?: string[];
+  assets?: (Asset & { bytes: ArrayBuffer })[];
+  removeAssets?: string[];
 }
 
 export const storage = {
@@ -60,8 +98,8 @@ export const storage = {
     await storage.apply({ write: [{ path, text }] });
   },
   /** Many changes as one: either all of them are kept or none. */
-  async apply({ write = [], remove = [], toBin = [], fromBin = [] }: Batch) {
-    const tx = (await open()).transaction(["files", "bin"], "readwrite", SAFE);
+  async apply({ write = [], remove = [], toBin = [], fromBin = [], snapshots = [], synced = [], unsynced = [], assets = [], removeAssets = [] }: Batch) {
+    const tx = (await open()).transaction(["files", "bin", "synced", "assets", "snapshots"], "readwrite", SAFE);
     const files = tx.objectStore("files");
     const bin = tx.objectStore("bin");
     await Promise.all([
@@ -69,6 +107,11 @@ export const storage = {
       ...write.map((f) => files.put({ ...f, changed: true, savedAt: Date.now() })),
       ...toBin.map((b) => bin.put(b)),
       ...fromBin.map((id) => bin.delete(id)),
+      ...snapshots.map((s) => tx.objectStore("snapshots").add(s)),
+      ...unsynced.map((p) => tx.objectStore("synced").delete(p)),
+      ...synced.map((s) => tx.objectStore("synced").put(s)),
+      ...removeAssets.map((p) => tx.objectStore("assets").delete(p)),
+      ...assets.map((a) => tx.objectStore("assets").put(a)),
       tx.done,
     ]);
   },
@@ -89,6 +132,29 @@ export const storage = {
   async listBin() {
     return (await open()).getAll("bin");
   },
+  async listSynced() {
+    return (await open()).getAll("synced");
+  },
+  /** Facts about the pictures and files, without loading them all. */
+  async listAssets() {
+    const out: Asset[] = [];
+    for (let c = await (await open()).transaction("assets").store.openCursor(); c; c = await c.continue()) {
+      const { bytes: _, ...facts } = c.value;
+      out.push(facts);
+    }
+    return out;
+  },
+  async readAsset(path: string) {
+    return (await open()).get("assets", path);
+  },
+  async listSnapshots(path: string, note?: string) {
+    return (await (await open()).getAll("snapshots")).filter((s) => s.path === path || (note && s.note === note));
+  },
+  async dropSnapshots(before: number) {
+    const tx = (await open()).transaction("snapshots", "readwrite");
+    for (let c = await tx.store.index("at").openCursor(IDBKeyRange.upperBound(before)); c; c = await c.continue()) await c.delete();
+    await tx.done;
+  },
   async getSetting<T>(key: string) {
     return (await (await open()).get("settings", key)) as T | undefined;
   },
@@ -98,15 +164,20 @@ export const storage = {
 };
 
 const DRAFT = "hem-draft:";
+export interface Draft {
+  path: string;
+  text: string;
+  from?: string | null;
+}
 /**
  * Backup copies of text that isn't in the main storage yet. This storage is small, but it saves at once,
  * even while the page is closing. The main storage can't do that: a page that goes away takes its unfinished saves with it.
  */
 export const drafts = {
-  /** False when the copy could not be made. */
-  keep(path: string, text: string) {
+  /** `from` is the saved text the words were typed into. False when the copy could not be made. */
+  keep(path: string, text: string, from: string | null) {
     try {
-      localStorage.setItem(DRAFT + path, text);
+      localStorage.setItem(DRAFT + path, JSON.stringify({ draft: 2, text, from }));
       return true;
     } catch {
       return false;
@@ -119,9 +190,21 @@ export const drafts = {
       // Storage is blocked, so there was no copy either.
     }
   },
-  list() {
+  list(): Draft[] {
     try {
-      return Object.keys(localStorage).filter((k) => k.startsWith(DRAFT)).map((k) => ({ path: k.slice(DRAFT.length), text: localStorage.getItem(k)! }));
+      return Object.keys(localStorage)
+        .filter((k) => k.startsWith(DRAFT))
+        .map((k) => {
+          const raw = localStorage.getItem(k)!;
+          const path = k.slice(DRAFT.length);
+          try {
+            const d = JSON.parse(raw) as { draft?: number; text: string; from: string | null };
+            if (d?.draft === 2) return { path, text: d.text, from: d.from };
+          } catch {
+            // The first version kept only the text.
+          }
+          return { path, text: raw };
+        });
     } catch {
       return [];
     }
@@ -199,6 +282,22 @@ export function becomeOnlyCopy(onWaiting: () => void): Promise<void> {
       .catch(reject);
   });
 }
+
+/** Runs when it's a good moment to look for changes: the app comes back, the internet comes back, and every minute while it's on screen. */
+export function onReturn(run: () => void) {
+  const seen = () => document.visibilityState === "visible" && run();
+  const timer = setInterval(seen, 60_000);
+  document.addEventListener("visibilitychange", seen);
+  window.addEventListener("focus", run);
+  window.addEventListener("online", run);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", seen);
+    window.removeEventListener("focus", run);
+    window.removeEventListener("online", run);
+  };
+}
+export const deviceName = () => (matchMedia("(pointer: coarse)").matches ? "phone" : "PC");
 
 export async function copyText(text: string) {
   try {

@@ -1,13 +1,18 @@
-import type { Batch, BinItem, StoredFile } from "../device";
+import type { Asset, Batch, BinItem, Draft, Snapshot, StoredFile } from "../device";
+import { mergeNote } from "../sync/merge";
 import { Entry } from "./entry";
+import { readFields, setField } from "./head";
 import { folderOf, isGoodName, join, linkTarget, titleOf } from "./note";
+import { type Graph, type GraphNode, lineAt, type Mention, unlinked } from "./links";
 import { headings, rewriteLinks } from "./scan";
 import { splitNote } from "./note";
+import { newId } from "./templates";
 
 export interface Store {
   apply(b: Batch): Promise<void>;
   listFiles(): Promise<StoredFile[]>;
   listBin(): Promise<BinItem[]>;
+  listAssets(): Promise<Asset[]>;
   getSetting<T>(key: string): Promise<T | undefined>;
   setSetting(key: string, value: unknown): Promise<void>;
 }
@@ -29,10 +34,17 @@ export class Vault {
   entries = new Map<string, Entry>();
   folders = new Set<string>(FOLDERS);
   bin: BinItem[] = [];
+  /** Pictures and PDFs, by path. The files themselves stay in storage until they're shown. */
+  assets = new Map<string, Asset>();
+  /** When each note last got an older copy put aside. */
+  private copied = new Map<string, number>();
   version = 0;
   /** Counts changes to a note made outside its open editor, so the editor knows to reload. */
   outside = new Map<string, number>();
   private listeners = new Set<() => void>();
+  private links?: { graph: Graph; to: Map<string, Mention[]> };
+  /** Changes that aren't finished yet. */
+  private working = 0;
   private names?: { title: Map<string, Entry>; alias: Map<string, Entry> };
 
   constructor(private store: Store) {}
@@ -45,11 +57,13 @@ export class Vault {
   private bump() {
     this.version++;
     this.names = undefined;
+    this.links = undefined;
     for (const l of this.listeners) l();
   }
 
   async load() {
-    const [files, bin, folders] = await Promise.all([this.store.listFiles(), this.store.listBin(), this.store.getSetting<string[]>("folders")]);
+    const [files, bin, folders, assets] = await Promise.all([this.store.listFiles(), this.store.listBin(), this.store.getSetting<string[]>("folders"), this.store.listAssets()]);
+    this.assets = new Map(assets.map((a) => [a.path, a]));
     this.entries = new Map(files.map((f) => [f.path, new Entry(f.path, f.text, f.savedAt)]));
     this.bin = bin;
     if (folders) this.folders = new Set(folders);
@@ -88,9 +102,30 @@ export class Vault {
     await this.commit({ write: [{ path, text }] }, false);
   }
 
-  /** Puts back text that was typed but not saved in time. */
-  async recover(files: { path: string; text: string }[]) {
-    await this.commit({ write: files }, true);
+  /**
+   * Puts back text that was typed but not saved in time. If the note is newer than what was typed into,
+   * such as after a sync, the two are merged. If they clash, the newer note stays and the words get a note of their own.
+   */
+  async recover(found: Draft[]) {
+    const write: { path: string; text: string }[] = [];
+    for (const d of found) {
+      const now = this.entries.get(d.path)?.text;
+      if (now === d.text) continue;
+      if (now === undefined || d.from === undefined || d.from === now) {
+        write.push({ path: d.path, text: d.text });
+        continue;
+      }
+      const { text, clashes } = mergeNote(d.from, d.text, now);
+      if (!clashes.length) {
+        if (text !== now) write.push({ path: d.path, text });
+        continue;
+      }
+      const name = this.freeName(`${titleOf(d.path)} (words that came back)`);
+      const { head, body } = splitNote(d.text);
+      write.push({ path: join(folderOf(d.path), `${name}.md`), text: setField(head, "id", newId(String(readFields(head).type ?? "note"))) + body });
+    }
+    if (write.length) await this.commit({ write }, true);
+    return write.map((w) => w.path);
   }
 
   /** From anywhere else, such as a rename or a ticked box. The open editor reloads. */
@@ -98,9 +133,24 @@ export class Vault {
     await this.commit({ write: [{ path, text }] }, true);
   }
 
+  get busy() {
+    return this.working > 0;
+  }
   private async commit(b: Batch, outside: boolean) {
-    await this.store.apply(b);
+    this.working++;
+    try {
+      await this.keep(b, outside);
+    } finally {
+      this.working--;
+    }
+  }
+  private async keep(b: Batch, outside: boolean) {
     const now = Date.now();
+    b.snapshots = this.olderCopies(b, now, outside);
+    await this.store.apply(b);
+    for (const s of b.snapshots) this.copied.set(s.path, now);
+    for (const p of b.removeAssets ?? []) this.assets.delete(p);
+    for (const { bytes: _, ...a } of b.assets ?? []) this.assets.set(a.path, a);
     for (const p of b.remove ?? []) this.entries.delete(p);
     for (const f of b.write ?? []) {
       this.entries.set(f.path, new Entry(f.path, f.text, now));
@@ -109,6 +159,38 @@ export class Vault {
     if (b.toBin) this.bin = [...this.bin, ...b.toBin];
     if (b.fromBin) this.bin = this.bin.filter((x) => !b.fromBin!.includes(x.id));
     this.bump();
+  }
+
+  /** While typing, one older copy every 5 minutes is enough. A change from anywhere else always leaves one. */
+  private olderCopies(b: Batch, now: number, always: boolean): Snapshot[] {
+    return (b.write ?? []).flatMap((f) => {
+      const old = this.entries.get(f.path);
+      if (!old || old.text === f.text || (!always && now - (this.copied.get(f.path) ?? 0) < 300_000)) return [];
+      return [{ path: f.path, text: old.text, at: now, note: idOf(old) }];
+    });
+  }
+
+  /** Everything a sync changes on this device, as one step. Notes that go away go to the Bin. */
+  async applySync(b: Batch & { away?: string[] }) {
+    const now = Date.now();
+    const { away = [], ...rest } = b;
+    const toBin = away.flatMap((path) => {
+      const e = this.entries.get(path);
+      return e ? [{ id: crypto.randomUUID(), path, text: e.text, deletedAt: now }] : [];
+    });
+    if (toBin.length || Object.values(rest).some((v) => v?.length)) await this.commit({ ...rest, toBin }, true);
+  }
+
+  async addAssets(assets: (Asset & { bytes: ArrayBuffer })[]) {
+    await this.commit({ assets }, true);
+  }
+  async removeAsset(path: string) {
+    await this.commit({ removeAssets: [path] }, true);
+  }
+  /** Finds a picture or file the way an embed names it: by its name, or its full path. */
+  findAsset(name: string) {
+    const want = low(name.trim());
+    return [...this.assets.values()].find((a) => low(a.path) === want || low(a.path) === `attachments/${want}`);
   }
 
   /** Says why a name can't be used, or nothing if it can. Names count across the whole vault, because links use only the name. */
@@ -180,7 +262,9 @@ export class Vault {
     return { moves, linked };
   }
 
-  async applyMove({ moves, linked }: MovePlan) {
+  /** The links are worked out again here, because notes may have changed since the plan was shown. */
+  async applyMove({ moves }: Pick<MovePlan, "moves">) {
+    const { linked } = this.planMove(moves);
     const write = new Map<string, string>(linked);
     const remove: string[] = [];
     for (const [a, b] of moves) {
@@ -255,6 +339,17 @@ export class Vault {
     await this.commit({ fromBin: ids }, false);
   }
 
+  /** Adds pictures and files from a zip. The same file is skipped; a different one with the same name gets another name. */
+  async importAssets(files: (Asset & { bytes: ArrayBuffer })[]) {
+    const add = files.flatMap((f) => {
+      const mine = this.assets.get(f.path);
+      if (mine?.sha === f.sha) return [];
+      return [mine ? { ...f, path: f.path.replace(/(\.\w+)$/, ` (${f.sha.slice(0, 4)})$1`) } : f];
+    });
+    if (add.length) await this.addAssets(add);
+    return add.length;
+  }
+
   /** Adds notes from outside. Never replaces one: same text is skipped, different text gets its own name. */
   async importNotes(files: { path: string; text: string }[]) {
     const paths = new Map([...this.entries.values()].map((e) => [low(e.path), e.text]));
@@ -291,12 +386,64 @@ export class Vault {
     return [...counts.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /** Who links to what. Worked out once after each change. */
+  private get linked() {
+    if (this.links) return this.links;
+    const nodes = new Map<string, GraphNode>();
+    const edges = new Map<string, [string, string]>();
+    const to = new Map<string, Mention[]>();
+    for (const e of this.entries.values()) if (!e.isTemplate) nodes.set(e.path, { id: e.path, title: e.title, entry: e, links: 0 });
+    for (const e of this.entries.values()) {
+      if (e.isTemplate) continue;
+      for (const l of e.links) {
+        if (!l.to) continue;
+        const hit = this.find(l.to);
+        if (!hit && this.findAsset(l.to)) continue;
+        if (hit === e || hit?.isTemplate) continue;
+        const id = hit?.path ?? `?${low(l.to)}`;
+        if (!nodes.has(id)) nodes.set(id, { id, title: l.to, links: 0 });
+        const key = [e.path, id].sort().join("\n");
+        if (!edges.has(key)) {
+          edges.set(key, [e.path, id]);
+          nodes.get(e.path)!.links++;
+          nodes.get(id)!.links++;
+        }
+        if (!hit) continue;
+        const line = lineAt(e.text, l.pos);
+        const list = to.get(id) ?? to.set(id, []).get(id)!;
+        const pos = line.from < e.head.length ? -1 : line.from - e.head.length;
+        if (!list.some((m) => m.entry === e && m.pos === pos && m.line === line.text)) list.push({ entry: e, line: line.text, pos });
+      }
+    }
+    return (this.links = { graph: { nodes: [...nodes.values()], edges: [...edges.values()] }, to });
+  }
+  get graph() {
+    return this.linked.graph;
+  }
+  mentions(path: string) {
+    return this.linked.to.get(path) ?? [];
+  }
+  unlinked(path: string) {
+    const e = this.entries.get(path);
+    return e ? unlinked(e, this.entries.values()) : [];
+  }
+  /** Turns words that name a note into a link to it. */
+  async linkIt(target: string, m: Mention) {
+    const now = this.entries.get(m.entry.path);
+    const title = titleOf(target);
+    if (!m.at || now?.text !== m.entry.text) throw new Refused("That note just changed. Try again.");
+    const said = now.text.slice(m.at.from, m.at.to);
+    await this.change(now.path, `${now.text.slice(0, m.at.from)}[[${said === title ? title : `${title}|${said}`}]]${now.text.slice(m.at.to)}`);
+  }
+
   /** Follows a link to a note, if it exists. */
   resolve(inside: string) {
     const { note, part } = linkTarget(inside);
     return { entry: this.find(note), name: note, part };
   }
 }
+
+const idOf = (e: Entry) => (typeof e.fields.id === "string" ? e.fields.id : undefined);
 
 /** Keeps the big heading the same as the name, but only if it was the same before. */
 function retitle(text: string, old: string, next: string) {

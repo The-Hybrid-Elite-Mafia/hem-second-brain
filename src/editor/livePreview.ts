@@ -1,3 +1,6 @@
+import { isFileName } from "../sync/files";
+import { linkTarget } from "../vault/note";
+import { pictures, PictureWidget } from "./pictures";
 import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
@@ -101,6 +104,13 @@ export function buildDecorations(state: EditorState, ranges: readonly { from: nu
       enter(node) {
         const { name } = node;
         if (node.from === node.to) return;
+        if (name === "WikiLink" && node.from > 0 && state.sliceDoc(node.from - 1, node.from) === "!" && !isActive(node.from)) {
+          const file = linkTarget(state.sliceDoc(node.from + 2, node.to - 2)).note;
+          if (isFileName(file)) {
+            out.push(Decoration.replace({ widget: new PictureWidget(file, state.facet(pictures).has(file)) }).range(node.from - 1, node.to));
+            return false;
+          }
+        }
         const heading = /^ATXHeading(\d)$/.exec(name);
         if (heading) out.push(HEADINGS[+heading[1]! - 1]!.range(doc.lineAt(node.from).from));
         if (BLOCK_LINES[name]) styleLines(Math.max(node.from, from), Math.min(node.to, to), BLOCK_LINES[name]);

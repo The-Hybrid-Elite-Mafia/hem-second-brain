@@ -1,15 +1,16 @@
 {
   "name": "hem-second-brain",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
     "dev": "vite",
     "check:keys": "node scripts/check-keys.mjs --all",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p server",
     "test": "vitest run tests/unit",
     "test:screen": "node tests/screen/run.mjs",
+    "test:sync": "node tests/sync/api.mjs && node tests/sync/devices.mjs",
     "build": "npm run check:keys && npm run typecheck && npm test && vite build",
     "preview": "vite preview --port 4173",
     "deploy": "wrangler deploy"
@@ -26,6 +27,7 @@
     "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1.2.5",
     "@lezer/markdown": "^1.8.3",
+    "d3-force": "^3.0.1",
     "fflate": "^0.8.4",
     "idb": "^8.0.4",
     "lucide-react": "^1.96.0",
@@ -37,7 +39,9 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/d3-force": "^3.0.10",
     "@types/mdast": "^4.0.4",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",

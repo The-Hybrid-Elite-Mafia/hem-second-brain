@@ -7,6 +7,7 @@ import { toggleBold } from "./commands";
 import { linkAt, livePreview } from "./livePreview";
 import { suggest } from "./linkSuggest";
 import { vaultMarkdown } from "./markdown";
+import { type Pictures, pictures } from "./pictures";
 
 /** Shared by every note. `onText` goes to whichever note is open. */
 export interface EditorHooks {
@@ -14,6 +15,31 @@ export interface EditorHooks {
   onText: () => void;
   openNote: (inside: string, newTab: boolean) => void;
   openUrl: (url: string) => void;
+  pictures?: Pictures;
+  /** Files that were pasted or dropped on the note. */
+  addFiles?: (files: File[]) => void;
+}
+
+const filesFrom = (d: DataTransfer | null) => [...(d?.files ?? [])];
+function fileDrops(hooks: EditorHooks) {
+  return EditorView.domEventHandlers({
+    paste(e) {
+      const files = filesFrom(e.clipboardData);
+      // Copied text can bring a picture of itself along. The text is what was meant.
+      if (!files.length || e.clipboardData!.getData("text/plain")) return false;
+      e.preventDefault();
+      hooks.addFiles?.(files);
+      return true;
+    },
+    drop(e, view) {
+      const files = filesFrom(e.dataTransfer);
+      if (!files.length) return false;
+      e.preventDefault();
+      view.dispatch({ selection: { anchor: view.posAtCoords({ x: e.clientX, y: e.clientY }, false) } });
+      hooks.addFiles?.(files);
+      return true;
+    },
+  });
 }
 
 /** A link opens on a tap when its line isn't being edited. On the line you're editing, a tap just moves the cursor. */
@@ -55,6 +81,8 @@ export function createState(text: string, hooks: EditorHooks, source: boolean) {
     extensions: [
       history(),
       linkTaps(hooks),
+      fileDrops(hooks),
+      hooks.pictures ? pictures.of(hooks.pictures) : [],
       vaultMarkdown(),
       source ? EditorView.editorAttributes.of({ class: "cm-source" }) : livePreview,
       suggest(hooks.vault),

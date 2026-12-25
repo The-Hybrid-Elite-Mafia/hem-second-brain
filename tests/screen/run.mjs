@@ -698,6 +698,7 @@ test("PC: reading and source views", { ...PC, at: "#/Home.md" }, async (s) => {
   await s.page.keyboard.press("Control+e");
   await s.page.getByRole("button", { name: "Properties", exact: true }).click();
   assert.equal(await field(s, "Extra").inputValue(), "yes it is");
+  await click(s, "Outline");
   await s.page.getByRole("navigation", { name: "Outline" }).getByRole("button", { name: "Extra" }).click();
 });
 
@@ -837,7 +838,7 @@ test("phone: quick note, drawers, swipes, back button", { ...PHONE, at: "#home" 
   await s.page.goBack();
   await dialog(s).waitFor({ state: "detached" });
   await swipe(320, 400, 120, 405);
-  await dialog(s).getByRole("heading", { name: "Outline" }).waitFor();
+  await dialog(s).getByRole("heading", { name: "Links and outline" }).waitFor();
   await s.page.goBack();
   await dialog(s).waitFor({ state: "detached" });
   await swipe(200, 300, 205, 480);
@@ -921,7 +922,7 @@ for (const [name, opts] of [["phone", PHONE], ["PC", PC]])
       assert.deepEqual(bad, [], where);
     };
     const walk = async (size) => {
-      for (const r of ["#home", "#settings", "#bin", "#search/buffer", "#/Templates/Plugin%20Spec.md"]) {
+      for (const r of ["#home", "#settings", "#bin", "#graph", "#conflicts", "#search/buffer", "#/Templates/Plugin%20Spec.md"]) {
         await s.page.goto(URL_ + r);
         await s.page.waitForTimeout(150);
         if (r.includes("Spec")) await s.page.getByRole("button", { name: "Properties", exact: true }).click();
@@ -929,7 +930,7 @@ for (const [name, opts] of [["phone", PHONE], ["PC", PC]])
         await check(`${size} ${r}`);
       }
       if (name === "phone")
-        for (const b of ["Notes and folders", "More", "Outline"]) {
+        for (const b of ["Notes and folders", "More", "Links and outline"]) {
           await click(s, b);
           await s.page.waitForTimeout(80);
           await s.page.screenshot({ path: `${OUT}${name}-${size}-${b.replace(/\W+/g, "")}.png` });
@@ -942,6 +943,152 @@ for (const [name, opts] of [["phone", PHONE], ["PC", PC]])
     await s.page.addStyleTag({ content: "html{font-size:200%}" });
     await walk("200");
   });
+
+const importAll = async (s, files) => {
+  const [pick] = await Promise.all([s.page.waitForEvent("filechooser"), command(s, "Import notes")]);
+  await pick.setFiles(Object.entries(files).map(([name, t]) => ({ name: `${name}.md`, mimeType: "text/markdown", buffer: Buffer.from(t) })));
+  await click(s, "Add them");
+  await s.page.getByText("added.").first().waitFor();
+};
+const WEB = {
+  "Fake Verb": "---\nid: plg_fv\ntype: plugin\naliases: [FVerb]\nmaker: Made Up Audio\ntags: [plugin/reverb]\n---\n\n# Fake Verb\n\n## Tricks\n\nturn it down\n\n### Deep\n\ninside\n\n## Other\n\nnot shown\n",
+  "Fake crackle": "---\nid: prb_1\ntype: problem\nplugin: \"[[Fake Verb]]\"\nstatus: open\n---\n\nIt starts with [[Fake Verb|the reverb]] on.\n\nSee [[Not made yet]].\n",
+  "Fake flow": "---\nid: wfl_1\ntype: workflow\n---\n\nPut FVerb last, `FVerb` in code, https://x.example/FVerb too.\n\nThen fake verb again.\n\n![[Fake Verb#Tricks]]\n",
+  Alone: "nothing here\n",
+};
+
+test("links panel: linked, unlinked, Link it, filter, sort", { ...PC, at: "#home" }, async (s) => {
+  await importAll(s, WEB);
+  await s.page.evaluate(() => (location.hash = "#/Inbox/Fake%20Verb.md"));
+  const linked = s.page.getByRole("region", { name: "Linked mentions", exact: true });
+  const plain = s.page.getByRole("region", { name: "Unlinked mentions", exact: true });
+  await linked.getByText("Linked mentions (3)").waitFor();
+  await linked.getByText("Property: plugin:").waitFor();
+  await plain.getByText("Unlinked mentions (2)").waitFor(); // not the ones in code or in the address
+  await s.page.screenshot({ path: `${OUT}pc-links.png` });
+  await field(s, "Filter the links").fill("last");
+  await plain.getByRole("button", { name: "Link it in Fake flow" }).first().click();
+  await plain.getByText("Unlinked mentions (1)").waitFor();
+  await field(s, "Filter the links").fill("");
+  assert.match(await s.stored("Inbox/Fake flow.md"), /Put \[\[Fake Verb\|FVerb\]\] last, `FVerb` in code/);
+  await click(s, "Sorted by name. Sort by newest");
+  assert.match(await linked.getByRole("listitem").first().innerText(), /Fake flow/);
+  await linked.getByRole("button", { name: /It starts with/ }).click();
+  await titled(s, "Fake crackle");
+});
+
+test("graph: shapes, pick, open, filters, list, near, small card", { ...PC, at: "#home" }, async (s) => {
+  await importAll(s, WEB);
+  const nav = s.page.getByRole("navigation", { name: "More" });
+  await nav.getByRole("button", { name: "Graph" }).click();
+  const canvas = s.page.locator("main canvas");
+  await canvas.waitFor();
+  assert.equal(await canvas.getAttribute("data-graph"), "12"); // 7 starters, 4 new ones, 1 not made yet
+  await s.page.waitForTimeout(1500);
+  await s.page.screenshot({ path: `${OUT}pc-graph.png` });
+  await click(s, "Filters");
+  await field(s, "Maker").selectOption("Made Up Audio");
+  await s.page.waitForFunction(() => document.querySelector("main canvas").dataset.graph === "1");
+  await s.page.waitForTimeout(700);
+  // The only dot sits in the middle. First click picks, second opens.
+  const at = await canvas.boundingBox();
+  const mid = [at.x + at.width / 2, at.y + at.height / 2 - 2];
+  await s.page.mouse.click(...mid);
+  await s.page.getByRole("status").getByText("Fake Verb").waitFor();
+  await s.page.mouse.click(...mid);
+  await titled(s, "Fake Verb");
+  await s.page.getByRole("complementary", { name: "Small graph" }).waitFor();
+  assert.equal(await s.page.locator("aside canvas").getAttribute("data-graph"), "3");
+  await click(s, "Hide the small graph");
+  await click(s, "Show the small graph");
+  await click(s, "Open the graph");
+  assert.equal(await canvas.getAttribute("data-graph"), "3");
+  await field(s, "Steps").fill("2");
+  await s.page.waitForFunction(() => document.querySelector("main canvas").dataset.graph === "4");
+  await click(s, "Show as list");
+  await s.page.getByText("linked with Fake Verb, Not made yet").waitFor();
+  await click(s, "Whole vault");
+  await click(s, "Clear filters");
+  await s.page.getByLabel("Notes with no links").uncheck();
+  assert.equal(await s.page.getByRole("main").getByRole("button", { name: /^Alone/ }).count(), 0);
+  await s.page.getByLabel("Not made yet").uncheck();
+  assert.equal(await s.page.getByRole("main").getByRole("button", { name: /^Not made yet/ }).count(), 0);
+  await click(s, "Clear filters");
+  await click(s, "Show as graph");
+  const shot = () => canvas.evaluate((c) => c.toDataURL().length + c.toDataURL().slice(3000, 9000));
+  await s.page.waitForTimeout(1800);
+  for (const b of ["Zoom in", "Zoom out", "Fit everything"]) {
+    const before = await shot();
+    await click(s, b);
+    await s.page.waitForTimeout(120);
+    assert.notEqual(await shot(), before, b);
+  }
+});
+
+test("one note shown inside another, and a note inside itself", { ...PC, at: "#home" }, async (s) => {
+  await importAll(s, { ...WEB, Loop: "top\n\n![[Loop]]\n\n![[Nobody]]\n" });
+  await s.page.evaluate(() => (location.hash = "#/Inbox/Fake%20flow.md"));
+  await titled(s, "Fake flow");
+  await click(s, "Read");
+  const e = s.page.getByRole("region", { name: "From Fake Verb" });
+  await e.getByText("turn it down").waitFor();
+  await e.getByText("inside").waitFor();
+  assert.equal(await e.getByText("not shown").count(), 0);
+  await s.page.evaluate(() => (location.hash = "#/Inbox/Loop.md"));
+  await s.page.getByText("isn't shown again inside itself").waitFor();
+  await s.page.getByText('no note called "Nobody"').waitFor();
+});
+
+test("phone: graph near the note, tap, pinch, links drawer", { ...PHONE, at: "#settings" }, async (s) => {
+  const [pick] = await Promise.all([s.page.waitForEvent("filechooser"), click(s, "Import notes (.zip or .md)")]);
+  await pick.setFiles(Object.entries(WEB).map(([name, t]) => ({ name: `${name}.md`, mimeType: "text/markdown", buffer: Buffer.from(t) })));
+  await click(s, "Add them");
+  await s.page.evaluate(() => (location.hash = "#/Inbox/Fake%20Verb.md"));
+  await titled(s, "Fake Verb");
+  await s.page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Graph" }).tap();
+  const canvas = s.page.locator("main canvas");
+  await canvas.waitFor();
+  assert.equal(await canvas.getAttribute("data-graph"), "3");
+  await s.page.waitForTimeout(1500);
+  await s.page.screenshot({ path: `${OUT}phone-graph.png` });
+  const b = await canvas.boundingBox();
+  const pic = () => canvas.evaluate((c) => c.toDataURL());
+  const before = await pic();
+  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+  const two = (d) => [{ x: x - d, y, id: 1 }, { x: x + d, y, id: 2 }];
+  await s.cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: two(30) });
+  for (let d = 40; d < 130; d += 10) await s.cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: two(d) });
+  await s.cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await s.page.waitForTimeout(100);
+  assert.notEqual(await pic(), before);
+  await s.page.goBack();
+  await titled(s, "Fake Verb");
+  await click(s, "Links and outline");
+  await dialog(s).getByText("Linked mentions (3)").waitFor();
+  await s.page.screenshot({ path: `${OUT}phone-links.png` });
+  await dialog(s).getByRole("button", { name: /It starts with/ }).tap();
+  await titled(s, "Fake crackle");
+});
+
+test("1,000 notes: graph speed", { ...PHONE, at: "#settings" }, async (s) => {
+  const [pick] = await Promise.all([s.page.waitForEvent("filechooser"), click(s, "Import notes (.zip or .md)")]);
+  await pick.setFiles(Array.from({ length: 1000 }, (_, i) => ({ name: `Made up ${i}.md`, mimeType: "text/markdown", buffer: Buffer.from(`[[Made up ${(i * 7) % 90}]] [[Made up ${(i * 13 + 5) % 1000}]]\n`) })));
+  await click(s, "Add them");
+  await s.page.getByText("1000 added").waitFor();
+  await s.page.evaluate(() => (location.hash = "#graph"));
+  await s.page.locator("main canvas").waitFor();
+  await s.page.waitForTimeout(300);
+  const fps = await s.page.evaluate(() => new Promise((ok) => {
+    let n = 0;
+    const t = performance.now();
+    const f = () => (n++, performance.now() - t < 3000 ? requestAnimationFrame(f) : ok(Math.round(n / ((performance.now() - t) / 1000))));
+    requestAnimationFrame(f);
+  }));
+  await s.page.waitForTimeout(2000);
+  await s.page.screenshot({ path: `${OUT}phone-graph-1000.png` });
+  console.log(`   graph with 1,000 notes while it moves, this computer: ${fps} frames a second`);
+  assert.ok(fps >= 30, `${fps} frames a second`);
+});
 
 const only = process.argv[2];
 const queue = tests.filter((t) => !only || t.name.includes(only));

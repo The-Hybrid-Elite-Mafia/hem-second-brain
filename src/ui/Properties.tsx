@@ -123,7 +123,7 @@ export function Properties({ edit, startOpen }: { edit: NoteEdit; startOpen: boo
 
 const HINTS: Record<string, string> = {
   proof: "Guess: nobody checked it. Sourced: a listed source says so. Tested: you tried it yourself.",
-  ai_access: 'Set this to "never" to keep this note away from AI and web search. AI search isn\'t built yet. Sync still puts this note in your private GitHub repo.',
+  ai_access: 'Set this to "never" to keep this note away from AI and web search. Sync still puts this note in your private GitHub repo.',
 };
 
 function Row({ name, value, field, set, fields }: { name: string; value: unknown; field: Field; set: (v: unknown) => void; fields: Fields }) {

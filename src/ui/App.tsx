@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { askToKeepData, becomeOnlyCopy, deviceName, drafts, onLeaving, onReturn, openLink, startOffline, storage } from "../device";
 import type { EditorHooks } from "../editor/setup";
+import { Research } from "../research/store";
 import { api } from "../sync/api";
 import { Sync } from "../sync/engine";
 import { splitNote, titleOf } from "../vault/note";
@@ -20,6 +21,7 @@ import { type Mode, type NoteHandle, NoteView, useKeyboardUp } from "./NoteView"
 import { Opening } from "./Opening";
 import { OverlayBox } from "./parts";
 import { BinScreen, exportVault, HomeScreen, SearchScreen, SettingsScreen } from "./screens";
+import { JobScreen, jobRoute, ResearchPanel, ResearchScreen } from "./research";
 import { PcFrame, PhoneFrame } from "./frames";
 import { LeftPanel } from "./LeftPanel";
 
@@ -35,17 +37,17 @@ interface Spot {
   overlay?: boolean;
 }
 
-const SCREENS = ["home", "settings", "bin", "graph", "conflicts"];
+const SCREENS = ["home", "settings", "bin", "graph", "conflicts", "research"];
 const hashFor = (r: Route) => `#${r.split("/").map(encodeURIComponent).join("/")}`;
 function routeFromHash(): Route | undefined {
   try {
     const r = decodeURIComponent(location.hash.slice(1));
-    if (r.startsWith("/") || r.startsWith("search/") || r.startsWith("graph/") || SCREENS.includes(r)) return r;
+    if (r.startsWith("/") || r.startsWith("search/") || r.startsWith("graph/") || r.startsWith("research/") || SCREENS.includes(r)) return r;
   } catch {
     // A mangled address opens the home screen.
   }
 }
-export const routeTitle = (r: Route) => (isNote(r) ? titleOf(r) : r.startsWith("search/") ? "Search" : r.startsWith("graph") ? "Graph" : r === "conflicts" ? "Pick a version" : r[0]!.toUpperCase() + r.slice(1));
+export const routeTitle = (r: Route) => (isNote(r) ? titleOf(r) : r.startsWith("search/") ? "Search" : r.startsWith("graph") ? "Graph" : r === "conflicts" ? "Pick a version" : r.startsWith("research") ? "HEM Research" : r[0]!.toUpperCase() + r.slice(1));
 const spot = () => (history.state ?? {}) as Spot;
 
 /** Save state changes often while typing, so it lives outside the big component. */
@@ -69,6 +71,7 @@ const vault = new Vault(storage);
 const saver = new Saver((path, text) => vault.write(path, text), light.set, 300, 1000, 3000, { keep: (p, t) => drafts.keep(p, t, vault.entries.get(p)?.text ?? null), drop: drafts.drop });
 
 const sync = new Sync(vault, saver, storage, api, deviceName);
+const research = new Research();
 
 export function App() {
   const [stage, setStage] = useState<"opening" | "waiting" | "failed" | "ready">("opening");
@@ -104,6 +107,14 @@ export function App() {
       vault,
       saver,
       sync,
+      research,
+      ask: (start) => {
+        if (start) research.draft = start;
+        research.wantsFocus++;
+        // On the PC the box may already be on the right.
+        if (now.current.route === "research" || (pc && now.current.panels.right && lastSide === "research")) void ui.close().then(() => research.poke());
+        else ui.go("research");
+      },
       pc,
       hotkeys,
       open: (o) => {
@@ -215,6 +226,9 @@ export function App() {
         { id: "closetab", name: "Close this tab", run: () => closeTab(now.current.active), when: pc && now.current.tabs.length > 1 },
         { id: "home", name: "Home", run: () => ui.go("home") },
         { id: "rig", name: "My Rig", run: act.myRig },
+        { id: "research", name: "HEM Research", run: () => ui.ask() },
+        { id: "researchthis", name: "Research this plugin", run: () => ui.ask({ type: "plugin", text: [vault.entries.get(path)?.fields.maker, titleOf(path)].filter(Boolean).join(" ") }), when: onNote && vault.entries.get(path)?.type === "plugin" },
+        { id: "fixthis", name: "Find a fix for this", run: () => ui.ask({ type: "problem", text: String(vault.entries.get(path)?.fields.symptom || titleOf(path)) }), when: onNote && vault.entries.get(path)?.type === "problem" },
         { id: "bin", name: "Bin", run: () => ui.go("bin") },
         { id: "settings", name: "Settings", run: () => ui.go("settings") },
         { id: "export", name: "Export Vault as .zip", run: () => void exportVault(ui) },
@@ -303,7 +317,14 @@ export function App() {
   useEffect(() => {
     if (stage !== "ready") return;
     sync.onMoved = (moves) => ui.moved(moves);
-    return onReturn(() => void sync.now());
+    research.onDone = (j) => {
+      if (now.current.route === jobRoute(j.id)) return;
+      ui.say(j.state === "done" ? `Ready: ${j.text}` : j.state === "pick" ? `Which ${j.text} do you mean?` : `Research stopped: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
+    };
+    return onReturn(() => {
+      void sync.now();
+      if (research.view.jobs.length) void research.look();
+    });
   }, [stage, ui]);
 
   useEffect(() => {
@@ -459,27 +480,30 @@ function Middle({ route, mode, hooks, handle, arriving, fresh, keyboardUp }: Mid
   if (entry) return <NoteView key={key} entry={entry} mode={mode} hooks={hooks} handle={handle} startOpen={fresh && entry.type !== "note"} keyboardUp={keyboardUp} />;
   if (route.startsWith("search/")) return <SearchScreen start={route.slice(7)} />;
   if (route.startsWith("graph")) return <GraphScreen key={route} path={route.slice(6) || undefined} />;
+  if (route === "research") return <ResearchScreen />;
+  if (route.startsWith("research/")) return <JobScreen key={route} id={route.slice(9)} />;
   if (route === "conflicts") return <ConflictScreen />;
   if (route === "bin") return <BinScreen />;
   if (route === "settings") return <SettingsScreen version={__VERSION__} />;
   return <HomeScreen />;
 }
 
-/** Links and Outline, as two tabs. The last one used comes back. */
-let lastSide: "links" | "outline" = "links";
+/** Research, Links and Outline, as tabs. Research is only on the PC; the phone has its own screen. The last one used comes back. */
+let lastSide: "research" | "links" | "outline" = "links";
 function SidePanel({ route, jump }: { route: Route; jump: (pos: number) => void }) {
   const ui = useUI();
-  const [side, setSide] = useState(lastSide);
+  const [picked, setSide] = useState(lastSide);
+  const side = ui.pc ? picked : picked === "research" ? "links" : picked;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div role="group" aria-label="Show" className="flex shrink-0 border-b border-line">
-        {(["links", "outline"] as const).map((s) => (
-          <button key={s} type="button" aria-pressed={side === s} onClick={() => setSide((lastSide = s))} className="min-h-12 flex-1 border-b-2 border-transparent text-quiet aria-pressed:border-gold aria-pressed:text-main pc:min-h-10">
-            {s === "links" ? "Links" : "Outline"}
+      <div role="group" aria-label="Show" className="flex shrink-0 flex-wrap border-b border-line">
+        {([...(ui.pc ? (["research"] as const) : []), "links", "outline"] as const).map((s) => (
+          <button key={s} type="button" aria-pressed={side === s} onClick={() => setSide((lastSide = s))} className="min-h-12 flex-1 border-b-2 border-transparent px-1 text-quiet aria-pressed:border-gold aria-pressed:text-main pc:min-h-10">
+            {s === "research" ? "Ask" : s === "links" ? "Links" : "Outline"}
           </button>
         ))}
       </div>
-      {side === "links" ? <Links path={isNote(route) ? route.slice(1) : undefined} open={(p, pos) => ui.go(noteRoute(p), pos >= 0 ? { pos } : {})} /> : <Outline route={route} jump={jump} />}
+      {side === "research" ? <ResearchPanel route={route} /> : side === "links" ? <Links path={isNote(route) ? route.slice(1) : undefined} open={(p, pos) => ui.go(noteRoute(p), pos >= 0 ? { pos } : {})} /> : <Outline route={route} jump={jump} />}
     </div>
   );
 }

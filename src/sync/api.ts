@@ -8,6 +8,8 @@ export class SyncError extends Error {
 export interface Status {
   ready: boolean;
   loggedIn: boolean;
+  /** The two research keys are in Cloudflare. */
+  research?: boolean;
   missing?: string[];
 }
 export type FileChange = { path: string; content: string } | { path: string; sha: string | null };
@@ -21,7 +23,7 @@ export interface OldVersion {
   note: string;
 }
 
-async function call(path: string, init?: RequestInit) {
+export async function call(path: string, init?: RequestInit) {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, { ...init, signal: AbortSignal.timeout(60_000), headers: init?.body ? { "content-type": "application/json" } : undefined });
@@ -32,7 +34,7 @@ async function call(path: string, init?: RequestInit) {
   const said = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
   throw new SyncError(said?.error ?? "server", said?.message ?? "The app's server isn't answering right now. It tries again by itself.");
 }
-const post = (path: string, body: unknown = {}) => call(path, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+export const post = (path: string, body: unknown = {}) => call(path, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
 
 export const api = {
   status: async () => (await call("/status")).json() as Promise<Status>,

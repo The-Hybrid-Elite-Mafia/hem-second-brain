@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext, useSyncExternalStore } from "react";
+import type { Research } from "../research/store";
 import type { Sync } from "../sync/engine";
 import type { Saver } from "../vault/saver";
 import type { Vault } from "../vault/vault";
@@ -33,6 +34,9 @@ export interface UI {
   vault: Vault;
   saver: Saver;
   sync: Sync;
+  research: Research;
+  /** Opens HEM Research with the box ready to type in. */
+  ask: (start?: { type: "plugin" | "problem"; text: string }) => void;
   pc: boolean;
   open: (o: Overlay) => void;
   close: () => Promise<void>;

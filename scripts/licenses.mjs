@@ -1,6 +1,6 @@
 // Collects the licence of every package that ships in the app into public/licenses.txt, and stops on one that isn't free to use.
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-const OK = new Set(["MIT", "ISC", "OFL-1.1", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD"]);
+const OK = new Set(["Unlicense", "MIT", "ISC", "OFL-1.1", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD"]);
 const { packages } = JSON.parse(readFileSync("package-lock.json", "utf8"));
 const dirs = Object.keys(packages).filter((d) => d && !["dev", "optional", "devOptional", "peer", "extraneous"].some((k) => packages[d][k])).sort();
 let out = "HEM Second Brain uses these free packages.\n";

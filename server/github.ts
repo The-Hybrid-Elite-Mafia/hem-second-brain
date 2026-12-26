@@ -1,12 +1,6 @@
 import type { Gate } from "./gate";
 import type { Env } from "./index";
-
-/** A problem with a message Steven can read. Nothing from GitHub is passed on, in case it holds something private. */
-export class Trouble extends Error {
-  constructor(readonly code: string, message: string, readonly status: number) {
-    super(message);
-  }
-}
+import { Trouble } from "./trouble";
 
 const SAFE = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const TEST_BRANCH = "hem-sync-test";

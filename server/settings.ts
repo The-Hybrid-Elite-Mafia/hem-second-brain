@@ -1,0 +1,21 @@
+// Everything about models, prices and limits is in this one file. No other file names a model.
+export const AI = {
+  model: "claude-sonnet-5-6",
+  name: "Claude Sonnet 5.6",
+  effort: "medium",
+  /** Dollars per million tokens, from Anthropic's price page on 26 December 2026. */
+  price: { in: 2, cacheWrite: 2.5, cacheRead: 0.1, out: 10 },
+  /** Dollars. Steven set the monthly one. */
+  monthCap: 25,
+  dayCap: 5,
+  dayChoices: [5, 10, 25],
+  /** No single job may go past this. */
+  jobCap: 2,
+  /** A job only starts when at least this much is left. */
+  toStart: { plugin: 1, problem: 0.4, sheet: 0.8 },
+  /** Shown until real jobs replace it. Worked out from typical sizes, not measured. */
+  guess: { plugin: "$0.30 to $1", problem: "$0.10 to $0.30", sheet: "$0.20 to $0.60" },
+} as const;
+
+/** Tavily's free plan. */
+export const SEARCH = { monthCap: 1000, dayCap: 100 } as const;

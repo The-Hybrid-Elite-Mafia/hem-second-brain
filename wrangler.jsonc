@@ -4,9 +4,10 @@
   "main": "server/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./dist", "not_found_handling": "404-page", "run_worker_first": ["/api/*"] },
-  // Logins and wrong guesses. This kind works on the free plan; past its limits it gives errors, not a bill.
-  "durable_objects": { "bindings": [{ "name": "GATE", "class_name": "Gate" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Gate"] }],
-  // Two secrets are added by hand in Cloudflare and are never in this repo: ACCESS_KEY and GITHUB_TOKEN.
+  // GATE: logins and wrong guesses. DESK: research jobs and what they cost. This kind works on the free plan; past its limits it gives errors, not a bill.
+  "durable_objects": { "bindings": [{ "name": "GATE", "class_name": "Gate" }, { "name": "DESK", "class_name": "Desk" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Gate"] }, { "tag": "v2", "new_sqlite_classes": ["Desk"] }],
+  // Four secrets are added by hand in Cloudflare and are never in this repo: ACCESS_KEY and GITHUB_TOKEN for sync,
+  // ANTHROPIC_API_KEY and TAVILY_API_KEY for research. Without the last two, research is off and sync still works.
   "vars": { "NOTES_REPO": "The-Hybrid-Elite-Mafia/hem-second-brain-notes" }
 }

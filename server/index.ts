@@ -1,17 +1,24 @@
 import { Gate, sha256 } from "./gate";
-import { GitHub, Trouble } from "./github";
+import { Desk } from "./desk";
+import { GitHub } from "./github";
+import { Trouble } from "./trouble";
 
-export { Gate };
+export { Desk, Gate };
 
 export interface Env {
   ASSETS: Fetcher;
   GATE: DurableObjectNamespace<Gate>;
+  DESK: DurableObjectNamespace<Desk>;
   NOTES_REPO: string;
   /** Added by hand in Cloudflare. */
   ACCESS_KEY?: string;
   GITHUB_TOKEN?: string;
+  ANTHROPIC_API_KEY?: string;
+  TAVILY_API_KEY?: string;
   /** Only for tests. */
   GITHUB_API?: string;
+  CLAUDE_API?: string;
+  TAVILY_API?: string;
   NOTES_BRANCH?: string;
 }
 
@@ -55,7 +62,8 @@ async function api(req: Request, url: URL, env: Env): Promise<Response> {
 
   if (route === "GET /status") {
     const loggedIn = ready && token ? await gate.check(token, keyId) : false;
-    return json({ ready, loggedIn, ...(!ready && { missing: [!key ? "ACCESS_KEY" : key.length < SHORTEST_KEY ? "ACCESS_KEY is too short" : "", env.GITHUB_TOKEN ? "" : "GITHUB_TOKEN"].filter(Boolean) }) });
+    const research = Boolean(env.ANTHROPIC_API_KEY && env.TAVILY_API_KEY);
+    return json({ ready, loggedIn, research, ...(!ready && { missing: [!key ? "ACCESS_KEY" : key.length < SHORTEST_KEY ? "ACCESS_KEY is too short" : "", env.GITHUB_TOKEN ? "" : "GITHUB_TOKEN"].filter(Boolean) }) });
   }
   if (!ready) throw new Trouble("not-ready", "Sync isn't set up in Cloudflare yet.", 503);
 
@@ -87,6 +95,26 @@ async function api(req: Request, url: URL, env: Env): Promise<Response> {
   if (route === "POST /logout-all") {
     await gate.logoutAll();
     return json({ ok: true }, 200, { "set-cookie": cookie("", 0) });
+  }
+
+  const asked = /^\/api\/research\/([a-z]+)(?:\/([0-9a-f-]{36}))?$/.exec(url.pathname);
+  if (asked) {
+    // Looking never changes anything, and changing something is never a plain link.
+    const looking = ["usage", "jobs", "job"].includes(asked[1]!);
+    if (looking !== (req.method === "GET")) throw new Trouble("not-found", "There is nothing here.", 404);
+    if (["start", "pick", "again"].includes(asked[1]!) && !(env.ANTHROPIC_API_KEY && env.TAVILY_API_KEY)) throw new Trouble("not-ready", "Research needs its two keys in Cloudflare first.", 503);
+    let body: Record<string, unknown> = { id: asked[2] };
+    if (!looking) {
+      const sent = await req.text();
+      if (sent.length > 30_000) throw new Trouble("bad-request", "That's too much to send in one go.", 400);
+      try {
+        body = { ...(JSON.parse(sent) as Record<string, unknown>) };
+      } catch {
+        throw new Trouble("bad-request", "That request could not be read.", 400);
+      }
+    }
+    const r = await env.DESK.get(env.DESK.idFromName("desk")).call(asked[1]!, body);
+    return new Response(r.json, { status: r.status, headers: { ...SAFE, "content-type": "application/json" } });
   }
 
   const hub = new GitHub(env, gate);

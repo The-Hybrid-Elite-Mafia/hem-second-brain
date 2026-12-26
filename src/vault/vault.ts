@@ -81,7 +81,8 @@ export class Vault {
     if (!this.names) {
       const title = new Map<string, Entry>();
       const alias = new Map<string, Entry>();
-      for (const e of [...this.entries.values()].sort((a, b) => a.path.length - b.path.length)) {
+      // A template never wins over a real note with the same name.
+      for (const e of [...this.entries.values()].sort((a, b) => Number(a.isTemplate) - Number(b.isTemplate) || a.path.length - b.path.length)) {
         title.set(low(e.path.replace(/\.md$/i, "")), e);
         if (!title.has(low(e.title))) title.set(low(e.title), e);
         for (const a of e.aliases) if (!alias.has(low(a))) alias.set(low(a), e);
@@ -193,11 +194,14 @@ export class Vault {
     return [...this.assets.values()].find((a) => low(a.path) === want || low(a.path) === `attachments/${want}`);
   }
 
-  /** Says why a name can't be used, or nothing if it can. Names count across the whole vault, because links use only the name. */
-  nameProblem(name: string, except?: string): string | undefined {
+  /**
+   * Says why a name can't be used, or nothing if it can. Names count across the whole vault, because links use only the name.
+   * Templates are left out: "My Rig" the note and "My Rig" the template can both be there.
+   */
+  nameProblem(name: string, except?: string, template = this.entries.get(except ?? "")?.isTemplate ?? false): string | undefined {
     if (!name.trim()) return "Type a name.";
     if (!isGoodName(name)) return 'That name can\'t be used. Leave out # | ^ : < > " / \\ ? * [ ] and don\'t end with a dot.';
-    const taken = this.notes.find((e) => low(e.title) === low(name) && e.path !== except);
+    const taken = this.notes.find((e) => low(e.title) === low(name) && e.path !== except && e.isTemplate === template);
     if (taken) return `There is already a note called "${taken.title}" in ${folderOf(taken.path) || "Vault"}.`;
   }
 
@@ -207,9 +211,9 @@ export class Vault {
   }
 
   async create(folder: string, name: string, text: string) {
-    const problem = this.nameProblem(name);
-    if (problem) throw new Refused(problem);
     const path = join(this.sameCase(folder), `${name}.md`);
+    const problem = this.nameProblem(name, undefined, /^Templates\//i.test(path));
+    if (problem) throw new Refused(problem);
     await this.commit({ write: [{ path, text }] }, true);
     return path;
   }

@@ -1,0 +1,195 @@
+import { DurableObject } from "cloudflare:workers";
+import type { Ask, JobView, Report, Usage } from "../src/research/types";
+import { Claude } from "./claude";
+import { Trouble } from "./trouble";
+import type { Env } from "./index";
+import { dayOf, Money, resetDate } from "./money";
+import { pluginSteps } from "./plugin";
+import { problemSteps } from "./problem";
+import type { Source } from "./proof";
+import { AI, SEARCH } from "./settings";
+import { sheetSteps } from "./sheet";
+import { Web } from "./web";
+import type { Steps, Work } from "./work";
+
+const JOBS: Record<Ask["type"], { first: string; steps: Steps }> = { plugin: { first: "find", steps: pluginSteps }, problem: { first: "search", steps: problemSteps }, sheet: { first: "plan", steps: sheetSteps } };
+/** Worth another go by itself. */
+const PASSING = new Set(["claude-busy", "search-down"]);
+
+type Row = { id: string; type: Ask["type"]; ask: string; state: JobView["state"]; step: string; tries: number; created: number; data: string; sources: string; message: string | null; options: string | null; report: string | null; cost: number };
+
+/**
+ * Does the research, one job at a time, in small steps that are saved as they finish.
+ * It runs on its own clock, so a locked phone or a closed app doesn't stop it.
+ */
+export class Desk extends DurableObject<Env> {
+  private sql = this.ctx.storage.sql;
+  private money = new Money(this.sql);
+  private running?: { id: string; stop: AbortController };
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, type TEXT NOT NULL, ask TEXT NOT NULL, state TEXT NOT NULL, step TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
+      created INTEGER NOT NULL, data TEXT NOT NULL DEFAULT '{}', sources TEXT NOT NULL DEFAULT '[]', message TEXT, options TEXT, report TEXT, cost REAL NOT NULL DEFAULT 0)`);
+  }
+  private job = (id: unknown) => this.sql.exec<Row>("SELECT * FROM jobs WHERE id = ?", String(id)).toArray()[0];
+
+  /** Errors go back as plain data, because an error loses its code on the way between the two parts of the server. */
+  async call(route: string, body: Record<string, unknown>): Promise<{ status: number; json: string }> {
+    try {
+      return { status: 200, json: JSON.stringify((await this.route(route, body)) ?? { ok: true }) };
+    } catch (e) {
+      if (e instanceof Trouble) return { status: e.status, json: JSON.stringify({ error: e.code, message: e.message }) };
+      throw e;
+    }
+  }
+  private async route(route: string, b: Record<string, unknown>): Promise<unknown> {
+    switch (route) {
+      case "usage":
+        return this.usage();
+      case "jobs":
+        return this.sql.exec<Row>("SELECT id, type, ask, state, step, created, message, options, '' AS report, cost FROM jobs ORDER BY created DESC LIMIT 200").toArray().map((r) => this.view(r));
+      case "job": {
+        const r = this.job(b.id);
+        if (!r) throw new Trouble("not-found", "That research isn't here any more.", 404);
+        return this.view(r);
+      }
+      case "daycap":
+        this.money.setDayCap(Number(b.usd));
+        return this.usage();
+      case "start":
+        return { id: await this.start(readAsk(b)) };
+      case "pick": {
+        const r = this.job(b.id);
+        const o = r?.state === "pick" ? (JSON.parse(r.options ?? "[]") as { name: string; maker: string }[])[Number(b.n)] : undefined;
+        if (!o) throw new Trouble("bad-request", "That choice isn't here any more.", 409);
+        this.money.room(AI.toStart.plugin);
+        const ask: Ask = { type: "plugin", text: o.name, maker: o.maker };
+        this.sql.exec("UPDATE jobs SET ask = ?, state = 'waiting', step = 'find', tries = 0, options = NULL WHERE id = ?", JSON.stringify(ask), r!.id);
+        return this.wake();
+      }
+      case "again": {
+        const r = this.job(b.id);
+        if (!r || !["failed", "stopped"].includes(r.state)) throw new Trouble("bad-request", "That research isn't stopped.", 409);
+        this.money.room(AI.toStart[r.type]);
+        // Finished steps are kept, so they aren't paid for twice.
+        this.sql.exec("UPDATE jobs SET state = 'waiting', tries = 0, message = NULL WHERE id = ?", r.id);
+        return this.wake();
+      }
+      case "stop":
+        this.sql.exec("UPDATE jobs SET state = 'stopped', message = 'You stopped this.' WHERE id = ? AND state IN ('waiting', 'working', 'pick')", String(b.id));
+        if (this.running?.id === b.id) this.running?.stop.abort();
+        return;
+      case "remove":
+        if (this.running?.id === b.id) this.running?.stop.abort();
+        // The money it cost stays counted.
+        this.sql.exec("DELETE FROM jobs WHERE id = ?", String(b.id));
+        return;
+    }
+    throw new Trouble("not-found", "There is nothing here.", 404);
+  }
+
+  private async start(ask: Ask) {
+    if (ask.type === "sheet" && this.job(ask.from)?.state !== "done") throw new Trouble("not-found", "The plugin report for this build sheet isn't here any more. Research the plugin again first.", 404);
+    // A double tap doesn't pay twice.
+    const same = this.sql.exec<Row>("SELECT * FROM jobs WHERE state IN ('waiting', 'working')").toArray().find((r) => r.type === ask.type && JSON.parse(r.ask).text === ask.text && JSON.parse(r.ask).from === ask.from);
+    if (same) return same.id;
+    this.money.room(AI.toStart[ask.type]);
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO jobs (id, type, ask, state, step, created) VALUES (?, ?, ?, 'waiting', ?, ?)", id, ask.type, JSON.stringify(ask), JOBS[ask.type].first, Date.now());
+    await this.wake();
+    return id;
+  }
+  private wake = (inMs = 0) => this.ctx.storage.setAlarm(Date.now() + inMs);
+
+  async alarm() {
+    const row = this.sql.exec<Row>("SELECT * FROM jobs WHERE state IN ('working', 'waiting') ORDER BY state DESC, created LIMIT 1").toArray()[0];
+    if (!row) return;
+    const { id } = row;
+    // Counted before the work, so a step that crashes the server still counts as tried.
+    const tries = row.tries + 1;
+    this.sql.exec("UPDATE jobs SET state = 'working', tries = ? WHERE id = ?", tries, id);
+    const end = (state: JobView["state"], message: string | null) => {
+      this.sql.exec("UPDATE jobs SET state = ?, message = ?, cost = ? WHERE id = ? AND state = 'working'", state, message, this.money.ofJob(id), id);
+      // Finished: his rig, his notes and the pages it read aren't needed here any more.
+      const { rig: _rig, notes: _notes, ...ask } = JSON.parse(row.ask) as Ask;
+      this.sql.exec("UPDATE jobs SET data = '{}', sources = '[]', ask = ? WHERE id = ? AND state IN ('done', 'pick')", JSON.stringify(ask), id);
+    };
+    const step = JOBS[row.type].steps[row.step];
+    if (!step || tries > 4) {
+      end("failed", `This step kept crashing: ${step?.says ?? row.step}. That's a fault in the app, so tell Claude Code.`);
+      return this.wake();
+    }
+    const stop = new AbortController();
+    this.running = { id, stop };
+    try {
+      if (!this.env.ANTHROPIC_API_KEY || !this.env.TAVILY_API_KEY) throw new Trouble("not-ready", "Research needs its two keys in Cloudflare first.", 503);
+      const claude = new Claude(this.env, this.money, id, stop.signal);
+      const work: Work<Record<string, unknown>> = {
+        ask: JSON.parse(row.ask) as Ask, data: JSON.parse(row.data), sources: JSON.parse(row.sources) as Source[], tries, claude,
+        web: new Web(this.env, this.money, stop.signal),
+        load: (from) => JSON.parse(this.job(from)?.report || "null") as Report | undefined,
+      };
+      const next = await step.run(work);
+      if ("step" in next) {
+        // The model that answered is kept with the job, because the last step may be one that doesn't ask it.
+        this.sql.exec("UPDATE jobs SET step = ?, tries = 0, data = ?, sources = ?, cost = ? WHERE id = ? AND state = 'working'", next.step, JSON.stringify({ ...work.data, model: claude.answered ?? work.data.model }), JSON.stringify(work.sources), this.money.ofJob(id), id);
+      } else if ("options" in next) {
+        this.sql.exec("UPDATE jobs SET options = ? WHERE id = ?", JSON.stringify(next.options), id);
+        end("pick", null);
+      } else {
+        const report = { ...next.report, date: dayOf(Date.now()), model: claude.answered ?? work.data.model ?? AI.name, usd: this.money.ofJob(id) } as Report;
+        this.sql.exec("UPDATE jobs SET report = ? WHERE id = ? AND state = 'working'", JSON.stringify(report), id);
+        end("done", null);
+      }
+    } catch (e) {
+      const t = e instanceof Trouble ? e : undefined;
+      // The details can hold his question, so only the kind of error is logged.
+      if (!t) console.error("research error", row.type, row.step, e instanceof Error ? e.name : "unknown");
+      if (t?.code !== "stopped") {
+        if ((!t || PASSING.has(t.code)) && tries < 3) {
+          this.sql.exec("UPDATE jobs SET cost = ? WHERE id = ?", this.money.ofJob(id), id);
+          await this.wake(this.env.CLAUDE_API ? 200 : tries * 20_000);
+          return;
+        }
+        end("failed", t?.message ?? `Something went wrong at this step: ${step.says}. That's a fault in the app, so tell Claude Code.`);
+      }
+    } finally {
+      this.running = undefined;
+    }
+    await this.wake();
+  }
+
+  private view(r: Row): JobView {
+    const ask = JSON.parse(r.ask) as Ask;
+    const step = JOBS[r.type].steps[r.step]?.says ?? "";
+    return {
+      id: r.id, type: r.type, text: ask.maker ? `${ask.maker} ${ask.text}` : ask.text, state: r.state, step: r.state === "waiting" ? "Waiting for its turn" : step, created: r.created, usd: r.cost,
+      ...(ask.from && { from: ask.from }),
+      ...(r.options && { options: JSON.parse(r.options) }), ...(r.message && { message: r.message }), ...(r.report && { report: JSON.parse(r.report) as Report }),
+    };
+  }
+
+  private usage(): Usage {
+    const u = this.money.used();
+    const average = Object.fromEntries(
+      (Object.keys(JOBS) as Ask["type"][]).map((t) => {
+        const r = this.sql.exec<{ n: number; usd: number | null }>("SELECT count(*) AS n, avg(cost) AS usd FROM jobs WHERE type = ? AND state = 'done'", t).one();
+        return [t, { usd: r.usd ?? 0, count: r.n }];
+      }),
+    ) as Usage["average"];
+    return { model: AI.name, month: { usd: u.month, cap: AI.monthCap, resets: resetDate(Date.now()) }, day: { usd: u.day, cap: this.money.dayCap(), choices: [...AI.dayChoices] }, searches: { used: u.credits, cap: SEARCH.monthCap, today: u.creditsToday, dayCap: SEARCH.dayCap }, average, guess: AI.guess };
+  }
+}
+
+function readAsk(b: Record<string, unknown>): Ask {
+  const text = String(b.text ?? "").trim();
+  const type = b.type as Ask["type"];
+  if (!(type in JOBS) || !text) throw new Trouble("bad-request", "Type a plugin name or a problem first.", 400);
+  const most = type === "problem" ? 2000 : 200;
+  if (text.length > most) throw new Trouble("bad-request", `That's too long. Keep it under ${most} letters.`, 400);
+  if (type === "sheet") return { type, text, from: String(b.from) };
+  if (type === "plugin") return { type, text };
+  const notes = Array.isArray(b.notes) ? b.notes.slice(0, 5).map((n: { title?: unknown; text?: unknown }) => ({ title: String(n.title ?? "").slice(0, 200), text: String(n.text ?? "").slice(0, 2000) })) : undefined;
+  return { type, text, ...(b.rig ? { rig: String(b.rig).slice(0, 3000) } : {}), ...(notes?.length && { notes }) };
+}

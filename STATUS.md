@@ -1,6 +1,6 @@
 # Status
 
-**Phase:** 2, sync and links. Built and tested with a stand-in for GitHub. Sync is off until the two keys are in Cloudflare.
+**Phase:** 3, HEM Research. Built and tested with stand-ins for Claude and the web search. Research is off until its two keys are in Cloudflare. Phase 2, sync, is in use on the real phone, PC and GitHub.
 
 ## What works
 - Phase 1: vault, folders, editing, reading and source views, properties, tags, aliases, search, commands, templates, quick notes, problem log, Bin, export and import, hotkeys, tabs
@@ -10,9 +10,22 @@
 - Older versions: a week of copies on each device
 - Login, sync, picking between two versions, asking before many deletes
 
+- HEM Research, plugin: finds the plugin, reads the maker's manual, lists every control, checks reviews, forums, measurements and videos, and lists what it couldn't find. Save as a plugin note, or copy whole
+- HEM Research, problem: finds fixes, says who each one worked for, and says so when nobody has a real one
+- MAKE MY BUILD SHEET: building instructions for a HEM version, made from a finished plugin report
+- A count of every Claude dollar and web search this app uses, with stops for one job, the day and the month
+
 ## Decided
+- The AI never decides what is true. It has to give the exact words behind each fact, and the server throws out a fact when those words, or a number in it, aren't on the page
+- The server gives the marks: from the maker only when it's the maker's own site or manual, measured only when someone says they measured it. Users in a maker's own forum are not the maker
+- The model, its prices and every limit are in one file, `server/settings.ts`
+- The most a call can cost is set aside before it goes out, so nothing can slip past the $25 month
+- Research runs on the server in small saved steps, so a locked phone doesn't stop it
+- Only the typed words go to the web search. My Rig and notes go only to Claude, only for problems, and never when marked `ai_access: never`
+- A build sheet's control list is copied from the report by the app, not written by the AI, so none can go missing
+- A note and a template can have the same name. Links go to the note
 - Logos are locked: the badge is the app icon and opening screen, the flat crown goes next to the name and on the browser tab
-- The phone ask box is on every screen (phase 3). Until then that place holds "Find anything"
+- The phone ask box is on every screen, with Find next to it
 - Logins and wrong guesses are kept in a small Cloudflare store (a SQLite Durable Object) that is free and needs no setup
 - 5 wrong guesses from one address in 15 minutes, or 50 from everybody in an hour, means waiting. Devices already logged in keep working
 - Before the first sync on each device: a backup zip, then a test with a made-up note on its own branch
@@ -28,15 +41,20 @@
 - Wrong guesses, repo made public, wrong kind of GitHub key, old saves refused, no key in answers or logs
 - Reading from the real notes repo gives the answers the app expects
 
+- Research: made-up facts, controls and numbers thrown out, orders hidden in a page ignored, every limit and key error, stop and go on, double taps, no private words in a search
+- Real manuals from FabFilter, Waves and Universal Audio are read page by page
+
 ## Not tested
-- Writing to the real GitHub. It needs the key. The app tests it by itself, with a made-up note, before the first sync
-- Sync between the real phone and the real PC
+- Research with the real Claude and the real web search. It needs the two keys
+- How right a report is: three real plugins, every control checked against the manual, still to do
+- Whether a big manual fits in Cloudflare's free computing time. If it doesn't, the search service reads it instead
 - The graph's speed on the real phone
 - A power cut right after typing, a screen reader, the export in the real Obsidian app
 
 ## Moved to a later phase
-- Split view: phase 3
+- Split view: not in Steven's phase 3, so phase 4
+- Follow-up questions, quick and deep modes, and tables from the old plan: replaced by the two research jobs
 - Working straight from a PC folder: phase 5
 
 ## Next
-The two keys, then checks 1 and 2 on the real phone and PC. After that, phase 3 when Steven says OK. See PLAN.md.
+The two research keys, then three real plugins and one real build sheet. See PLAN.md.

@@ -1,7 +1,7 @@
 {
   "name": "hem-second-brain",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "prepare": "git config core.hooksPath .githooks || true",
@@ -9,13 +9,14 @@
     "check:keys": "node scripts/check-keys.mjs --all",
     "typecheck": "tsc --noEmit && tsc -p server",
     "test": "vitest run tests/unit",
-    "test:screen": "node tests/screen/run.mjs",
-    "test:sync": "node tests/sync/api.mjs && node tests/sync/devices.mjs",
+    "test:screen": "node tests/screen/run.mjs && node tests/screen/research.mjs",
+    "test:sync": "node tests/sync/api.mjs && node tests/sync/devices.mjs && node tests/sync/research.mjs",
     "build": "npm run check:keys && npm run typecheck && npm test && vite build",
     "preview": "vite preview --port 4173",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-markdown": "^6.5.3",
@@ -36,6 +37,7 @@
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "unified": "^11.0.5",
+    "unpdf": "^3.1.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

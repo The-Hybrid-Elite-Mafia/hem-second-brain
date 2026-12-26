@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, BookOpen, Check, CircleAlert, CloudOff, Code, Ellipsis, FolderTree, House, ListTree, LoaderCircle, Menu, PanelLeft, PanelRight, Pencil, Plus, Search, Waypoints, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, CircleAlert, CloudOff, Code, Ellipsis, FolderTree, Globe, House, ListTree, LoaderCircle, Menu, PanelLeft, PanelRight, Pencil, Plus, Search, Waypoints, X } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useRef, useSyncExternalStore } from "react";
 import { folderOf, titleOf } from "../vault/note";
 import { useActions } from "./actions";
@@ -48,7 +48,7 @@ const MODES: [Mode, string, typeof Pencil][] = [
 function NoteMenu({ route, mode, setMode }: { route: Route; mode: Mode; setMode: (m: Mode) => void }) {
   const ui = useUI();
   const run = (r: () => void) => () => void ui.close().then(r);
-  const want = isNote(route) ? ["insert", "attach", "property", "versions", "neargraph", "rename", "move", "delete"] : [];
+  const want = isNote(route) ? ["researchthis", "fixthis", "insert", "attach", "property", "versions", "neargraph", "rename", "move", "delete"] : [];
   const rows = ui.commands().filter((c) => [...want, "export", "settings"].includes(c.id) && c.when !== false);
   return (
     <div className="overflow-y-auto p-2">
@@ -139,9 +139,14 @@ export function PhoneFrame({ route, mode, setMode, light, middle, left, outline,
       </main>
       {!keyboardUp && (
         <div className="shrink-0 border-t border-line bg-panel short:hidden">
-          <button type="button" onClick={act.palette} className="mx-3 mt-2 flex min-h-12 w-[calc(100%-1.5rem)] items-center gap-2 rounded-xl border border-gold bg-app px-3 text-left text-quiet">
-            <Search size={20} aria-hidden className="shrink-0 text-gold" /> Find anything
-          </button>
+          <div className="mx-3 mt-2 flex gap-2">
+            <button type="button" onClick={() => ui.ask()} className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-xl border border-teal bg-app px-3 text-left text-quiet">
+              <Globe size={20} aria-hidden className="shrink-0 text-teal" /> Ask HEM Research
+            </button>
+            <button type="button" onClick={act.palette} className="flex min-h-12 shrink-0 items-center gap-2 rounded-xl border border-gold bg-app px-3 text-quiet" aria-label="Find anything">
+              <Search size={20} aria-hidden className="shrink-0 text-gold" /> Find
+            </button>
+          </div>
           <nav aria-label="Main" className="flex pb-[env(safe-area-inset-bottom)]">
             {([
               ["Home", House, () => ui.go("home"), route === "home"],

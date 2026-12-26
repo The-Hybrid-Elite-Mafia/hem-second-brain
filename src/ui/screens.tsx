@@ -9,6 +9,7 @@ import { useActions } from "./actions";
 import { noteRoute, searchRoute, type UI, useUI, useVault } from "./context";
 import { DEFAULT_KEYS, keyProblem, keysOf } from "./hotkeys";
 import { FileList } from "./files";
+import { ResearchPart } from "./research";
 import { SyncPart } from "./sync";
 import { KeyboardTest } from "./KeyboardTest";
 import { BoxButton, Confirm, GoldButton, inputClass, RowButton } from "./parts";
@@ -214,6 +215,7 @@ export function SettingsScreen({ version }: { version: string }) {
         </BoxButton>
       </Part>
       <SyncPart />
+      <ResearchPart />
       <Part title="Backup">
         <p className="text-quiet">A zip holds every note, picture and file, and opens on any computer. Export now and then to keep a copy somewhere else.</p>
         <GoldButton onClick={() => void exportVault(ui)}>

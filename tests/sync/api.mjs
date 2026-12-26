@@ -21,7 +21,7 @@ let n = 0;
 let wide;
 const check = (name) => (n++, console.log(`PASS ${name}`));
 try {
-  assert.deepEqual((await call(bare, "/status")).body, { ready: false, loggedIn: false, missing: ["ACCESS_KEY", "GITHUB_TOKEN"] });
+  assert.deepEqual((await call(bare, "/status")).body, { ready: false, loggedIn: false, research: false, missing: ["ACCESS_KEY", "GITHUB_TOKEN"] });
   assert.equal((await login(bare, "")).status, 503);
   assert.equal((await call(short, "/status")).body.ready, false);
   check("no keys, or a short one: nobody gets in");

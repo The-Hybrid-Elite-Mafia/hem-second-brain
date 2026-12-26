@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Ellipsis, FilePlus, FileText, Folder, FolderOpen, FolderPlus, House, Search, Settings, Trash2, Waypoints } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Globe, House, Search, Settings, Trash2, Waypoints } from "lucide-react";
 import { type DragEvent, useMemo, useState } from "react";
 import { folderOf, join, titleOf } from "../vault/note";
 import { noteRoute, type Route, searchRoute, useUI, useVault } from "./context";
@@ -19,6 +19,11 @@ export function LeftPanel({ route }: { route: Route }) {
           <button type="button" onClick={act.palette} className="flex min-h-11 items-center gap-2 rounded-lg border border-line bg-app px-3 text-left text-quiet hover:border-teal">
             <Search size={18} aria-hidden /> Search notes, tags, commands
           </button>
+        )}
+        {ui.pc && (
+          <BoxButton onClick={() => ui.go("research")}>
+            <Globe size={18} aria-hidden className="text-teal" /> HEM Research
+          </BoxButton>
         )}
         <div className="flex gap-2">
           <BoxButton className="flex-1 !px-2" onClick={() => act.newNote("Inbox")}>

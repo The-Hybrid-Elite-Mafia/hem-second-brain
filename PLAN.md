@@ -37,6 +37,19 @@ Rules:
 
 Type a problem. It looks for fixes on the web and gives them in plain words with links. It says which ones people proved, and says so if nobody has a real fix.
 
+### MAKE MY BUILD SHEET
+
+A button after a plugin report. It turns the research into one full set of building instructions for a HEM version, to paste into Claude Code.
+
+- Every control of the original, none dropped and none combined: what it does, range, default, steps, units
+- The signal path in order, modes, meters, latency, sidechain, mono and stereo
+- How to build each part from published methods, with links
+- What is from the maker, what was measured, and one list of guesses marked ASSUMED
+- The tests that prove it works, and what only listening can settle
+- The HEM rules: own name, look and code, never the other company's; C++23 on the Hybrid Core, no JUCE; VST3 and standalone with ASIO; knobs start at zero unless one needs a set value; a real engine behind every control
+- One tap to copy it all, saved with the plugin note
+- Test: one real sheet, shown to Steven
+
 ### Test before it counts as done
 
 - Three real plugins, every knob checked against the maker's manual

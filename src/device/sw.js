@@ -24,6 +24,7 @@ self.addEventListener("message", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
-  const key = e.request.mode === "navigate" ? "/" : url.pathname;
+  // A file of its own, such as the licence list, opens as itself. Every other address opens the app.
+  const key = e.request.mode === "navigate" && !FILES.includes(url.pathname) ? "/" : url.pathname;
   e.respondWith(caches.open(CACHE).then((c) => c.match(key)).then((hit) => hit ?? fetch(e.request)));
 });

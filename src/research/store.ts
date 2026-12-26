@@ -7,6 +7,7 @@ export const researchApi = {
   job: async (id: string) => (await call(`/research/job/${id}`)).json() as Promise<JobView>,
   start: async (ask: Ask) => ((await (await post("/research/start", ask)).json()) as { id: string }).id,
   pick: async (id: string, n: number) => void (await post("/research/pick", { id, n })),
+  modules: async (id: string, n: number[]) => ((await (await post("/research/modules", { id, n })).json()) as { ids: string[] }).ids,
   again: async (id: string) => void (await post("/research/again", { id })),
   stop: async (id: string) => void (await post("/research/stop", { id })),
   remove: async (id: string) => void (await post("/research/remove", { id })),
@@ -26,7 +27,7 @@ export const busy = (j: JobView) => j.state === "waiting" || j.state === "workin
 export class Research {
   view: ResearchView = { jobs: [] };
   /** What he typed but hasn't sent yet, so leaving the screen doesn't lose it. */
-  draft: { type: "plugin" | "problem"; text: string } = { type: "plugin", text: "" };
+  draft: { type: "plugin" | "problem" | "question"; text: string } = { type: "plugin", text: "" };
   /** Goes up each time an "ask" button is tapped, so the box takes the keyboard. */
   wantsFocus = 0;
   onDone: (j: JobView) => void = () => {};

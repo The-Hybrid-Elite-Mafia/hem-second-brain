@@ -121,6 +121,45 @@ try {
   await p.locator('[data-job="done"]').waitFor({ timeout: 30_000 });
   check("phone: an unclear name asks which one");
 
+  await p.goto(`${s.url}#research`);
+  await btn(p, "A question").tap();
+  await p.getByRole("textbox", { name: "Your question" }).fill("How much latency does Squish 7 have?");
+  await p.screenshot({ path: `${OUT}research-question-phone.png` });
+  assert.deepEqual(await small(p), []);
+  await btn(p, "Get an answer").tap();
+  await p.getByText("About 70 samples at 48 kHz.").first().waitFor({ timeout: 30_000 });
+  assert.equal(await p.getByText(/^Fixes$/).count(), 0);
+  await p.screenshot({ path: `${OUT}research-answer-phone.png` });
+  await btn(p, "Save as a note").tap();
+  await p.waitForFunction(() => /^#\/Research\/How much latency/.test(decodeURIComponent(location.hash)));
+  check("phone: a question gets a plain answer and saves as a note");
+
+  await p.goto(`${s.url}#research`);
+  await btn(p, "A plugin").tap();
+  await p.getByRole("textbox", { name: "Plugin name" }).fill("Suite 3");
+  await btn(p, "Research this plugin").tap();
+  await p.getByRole("heading", { name: "This is a bundle with 2 modules" }).waitFor({ timeout: 8_000 });
+  const bundle = p.url();
+  assert.ok(await btn(p, "Tick a module first").isDisabled());
+  await btn(p, "Tick all 2").tap();
+  await p.screenshot({ path: `${OUT}research-modules-phone.png` });
+  assert.deepEqual(await small(p), []);
+  assert.equal(await sideways(p), false);
+  await btn(p, "Research these 2 modules").tap();
+  await btn(p, /Echo.*Ready/).waitFor({ timeout: 40_000 });
+  await btn(p, /Echo.*Ready/).tap();
+  await p.getByText("Too thin to build from yet.").waitFor();
+  await btn(p, "MAKE MY BUILD SHEET").tap();
+  await p.getByText(/full of guesses/).waitFor();
+  await p.screenshot({ path: `${OUT}research-thin-phone.png` });
+  await btn(p, "Cancel").tap();
+  await p.goto(bundle);
+  await btn(p, /Gate.*Ready/).tap();
+  await p.getByRole("heading", { name: "Every control (3)" }).waitFor();
+  await btn(p, "MAKE MY BUILD SHEET").tap();
+  await btn(p, "Copy the whole sheet").waitFor({ timeout: 30_000 });
+  check("phone: a bundle shows its modules to tick, each has its own report and sheet, and a thin one warns first");
+
   web.claudeFails = ["slow"];
   await p.goto(`${s.url}#research`);
   await p.getByRole("textbox", { name: "Plugin name" }).fill("Squish 7 slow");

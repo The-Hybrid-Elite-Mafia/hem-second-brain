@@ -4,15 +4,16 @@ import { Claude } from "./claude";
 import { Trouble } from "./trouble";
 import type { Env } from "./index";
 import { dayOf, Money, resetDate } from "./money";
-import { pluginSteps } from "./plugin";
+import { type Data as PluginData, type Module, moduleJob, pluginSteps } from "./plugin";
 import { problemSteps } from "./problem";
 import type { Source } from "./proof";
+import { questionSteps } from "./question";
 import { AI, SEARCH } from "./settings";
 import { sheetSteps } from "./sheet";
 import { Web } from "./web";
 import type { Steps, Work } from "./work";
 
-const JOBS: Record<Ask["type"], { first: string; steps: Steps }> = { plugin: { first: "find", steps: pluginSteps }, problem: { first: "search", steps: problemSteps }, sheet: { first: "plan", steps: sheetSteps } };
+const JOBS: Record<Ask["type"], { first: string; steps: Steps }> = { plugin: { first: "find", steps: pluginSteps }, problem: { first: "search", steps: problemSteps }, question: { first: "search", steps: questionSteps }, sheet: { first: "plan", steps: sheetSteps } };
 /** Worth another go by itself. */
 const PASSING = new Set(["claude-busy", "search-down"]);
 
@@ -68,6 +69,30 @@ export class Desk extends DurableObject<Env> {
         this.sql.exec("UPDATE jobs SET ask = ?, state = 'waiting', step = 'find', tries = 0, options = NULL WHERE id = ?", JSON.stringify(ask), r!.id);
         return this.wake();
       }
+      case "modules": {
+        const r = this.job(b.id);
+        const all = r?.state === "modules" ? (JSON.parse(r.options ?? "[]") as Module[]) : [];
+        const picked = [...new Set(Array.isArray(b.n) ? b.n.map(Number) : [])].map((n) => all[n]).filter((m) => m !== undefined);
+        if (!picked.length) throw new Trouble("bad-request", "Tick at least one module first.", 400);
+        const had = this.children(r!.id);
+        this.money.room(AI.toStart.plugin);
+        const data = JSON.parse(r!.data) as PluginData;
+        const sources = JSON.parse(r!.sources) as Source[];
+        const ids: string[] = [];
+        for (const m of picked) {
+          // Tapping twice, or ticking one again, doesn't pay twice.
+          const old = had.get(m.name);
+          if (old) {
+            ids.push(old);
+            continue;
+          }
+          const text = m.parts.length ? `${data.name} ${m.name}` : m.name;
+          const id = this.add({ type: "plugin", text, maker: data.maker, from: r!.id, module: m.name }, m.parts.length ? { step: "around", ...moduleJob(data, sources, m) } : undefined);
+          ids.push(id);
+        }
+        await this.wake();
+        return { ids };
+      }
       case "again": {
         const r = this.job(b.id);
         if (!r || !["failed", "stopped"].includes(r.state)) throw new Trouble("bad-request", "That research isn't stopped.", 409);
@@ -95,11 +120,21 @@ export class Desk extends DurableObject<Env> {
     const same = this.sql.exec<Row>("SELECT * FROM jobs WHERE state IN ('waiting', 'working')").toArray().find((r) => r.type === ask.type && JSON.parse(r.ask).text === ask.text && JSON.parse(r.ask).from === ask.from);
     if (same) return same.id;
     this.money.room(AI.toStart[ask.type]);
-    const id = crypto.randomUUID();
-    this.sql.exec("INSERT INTO jobs (id, type, ask, state, step, created) VALUES (?, ?, ?, 'waiting', ?, ?)", id, ask.type, JSON.stringify(ask), JOBS[ask.type].first, Date.now());
+    const id = this.add(ask);
     await this.wake();
     return id;
   }
+  private add(ask: Ask, ready?: { step: string; data: object; sources: Source[] }) {
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO jobs (id, type, ask, state, step, created, data, sources) VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?)", id, ask.type, JSON.stringify(ask), ready?.step ?? JOBS[ask.type].first, Date.now(), JSON.stringify(ready?.data ?? {}), JSON.stringify(ready?.sources ?? []));
+    return id;
+  }
+  /** The modules of a bundle that already have a job. */
+  private children = (id: string) =>
+    new Map(this.sql.exec<Row>("SELECT id, ask FROM jobs WHERE type = 'plugin' ORDER BY created").toArray().flatMap((r) => {
+      const ask = JSON.parse(r.ask) as Ask;
+      return ask.from === id && ask.module ? [[ask.module, r.id] as const] : [];
+    }));
   private wake = (inMs = 0) => this.ctx.storage.setAlarm(Date.now() + inMs);
 
   async alarm() {
@@ -134,6 +169,10 @@ export class Desk extends DurableObject<Env> {
       if ("step" in next) {
         // The model that answered is kept with the job, because the last step may be one that doesn't ask it.
         this.sql.exec("UPDATE jobs SET step = ?, tries = 0, data = ?, sources = ?, cost = ? WHERE id = ? AND state = 'working'", next.step, JSON.stringify({ ...work.data, model: claude.answered ?? work.data.model }), JSON.stringify(work.sources), this.money.ofJob(id), id);
+      } else if ("modules" in next) {
+        // The manual stays with the job, so more modules can be ticked later without reading it again.
+        this.sql.exec("UPDATE jobs SET options = ?, data = ?, sources = ? WHERE id = ? AND state = 'working'", JSON.stringify(next.modules), JSON.stringify(work.data), JSON.stringify(work.sources), id);
+        end("modules", null);
       } else if ("options" in next) {
         this.sql.exec("UPDATE jobs SET options = ? WHERE id = ?", JSON.stringify(next.options), id);
         end("pick", null);
@@ -160,13 +199,17 @@ export class Desk extends DurableObject<Env> {
     await this.wake();
   }
 
+  private modules(r: Row): JobView["modules"] {
+    const had = this.children(r.id);
+    return (JSON.parse(r.options!) as Module[]).map((m) => ({ name: m.name, what: m.what, pages: m.parts.length, ...(had.has(m.name) && { job: had.get(m.name) }) }));
+  }
   private view(r: Row): JobView {
     const ask = JSON.parse(r.ask) as Ask;
     const step = JOBS[r.type].steps[r.step]?.says ?? "";
     return {
       id: r.id, type: r.type, text: ask.maker ? `${ask.maker} ${ask.text}` : ask.text, state: r.state, step: r.state === "waiting" ? "Waiting for its turn" : step, created: r.created, usd: r.cost,
       ...(ask.from && { from: ask.from }),
-      ...(r.options && { options: JSON.parse(r.options) }), ...(r.message && { message: r.message }), ...(r.report && { report: JSON.parse(r.report) as Report }),
+      ...(r.options && r.state === "modules" ? { modules: this.modules(r) } : r.options ? { options: JSON.parse(r.options) } : {}), ...(r.message && { message: r.message }), ...(r.report && { report: JSON.parse(r.report) as Report }),
     };
   }
 
@@ -185,8 +228,8 @@ export class Desk extends DurableObject<Env> {
 function readAsk(b: Record<string, unknown>): Ask {
   const text = String(b.text ?? "").trim();
   const type = b.type as Ask["type"];
-  if (!(type in JOBS) || !text) throw new Trouble("bad-request", "Type a plugin name or a problem first.", 400);
-  const most = type === "problem" ? 2000 : 200;
+  if (!(type in JOBS) || !text) throw new Trouble("bad-request", "Type something first.", 400);
+  const most = type === "problem" || type === "question" ? 2000 : 200;
   if (text.length > most) throw new Trouble("bad-request", `That's too long. Keep it under ${most} letters.`, 400);
   if (type === "sheet") return { type, text, from: String(b.from) };
   if (type === "plugin") return { type, text };

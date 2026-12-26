@@ -1,7 +1,7 @@
 // What a finished piece of research looks like. The server makes it and the app shows it.
 
-/** maker: the maker says so. measured: someone measured it. opinion: how someone feels about it. guess: anyone else's word. */
-export type Mark = "maker" | "measured" | "guess" | "opinion";
+/** maker: the maker says so. measured: someone measured it. opinion: how someone feels about it. mine: Steven's own note. guess: anyone else's word. */
+export type Mark = "maker" | "measured" | "guess" | "opinion" | "mine";
 
 export const TOPICS = ["what", "hardware", "flow", "inside", "latency", "formats", "version", "price", "loved", "hated", "settings", "setup", "sidechain", "channels", "modes"] as const;
 export type Topic = (typeof TOPICS)[number];
@@ -84,6 +84,10 @@ export interface ProblemReport extends Finished {
 }
 /** What the HEM version does with one control of the original. */
 export interface ControlPlan {
+  /** Our own name for it. Older sheets don't have one. */
+  hemName?: string;
+  /** Our own names for the choices in a menu or mode, or empty when there are none. */
+  hemChoices?: string;
   hemStart: string;
   startWhy: string;
   build: string;
@@ -100,6 +104,8 @@ export interface BuildPart {
 }
 export interface SheetReport extends Finished {
   type: "sheet";
+  /** Name ideas for the HEM plugin. Steven picks. */
+  names?: string[];
   plugin: PluginReport;
   /** One for every control, in the same order. */
   plans: ControlPlan[];
@@ -109,13 +115,20 @@ export interface SheetReport extends Finished {
   assumed: { what: string; value: string; why: string; check: string }[];
   unknown: { what: string; check: string }[];
 }
-export type Report = PluginReport | ProblemReport | SheetReport;
+/** The answer to an everyday question. The first point is the short answer. */
+export interface AnswerReport extends Finished {
+  type: "question";
+  points: { text: string; step: boolean; mark: Mark; proof: Proof }[];
+}
+export type Report = PluginReport | ProblemReport | SheetReport | AnswerReport;
 
 export interface Ask {
-  type: "plugin" | "problem" | "sheet";
-  /** For a build sheet: the finished plugin research it is made from. */
+  type: "plugin" | "problem" | "question" | "sheet";
+  /** For a build sheet: the finished plugin research it is made from. For one module: the bundle it was ticked in. */
   from?: string;
   text: string;
+  /** The module of a bundle this job is about. */
+  module?: string;
   /** Set once Steven has picked one of several plugins. */
   maker?: string;
   rig?: string;
@@ -127,12 +140,14 @@ export interface JobView {
   text: string;
   /** The research a build sheet belongs to. */
   from?: string;
-  state: "waiting" | "working" | "pick" | "done" | "failed" | "stopped";
+  state: "waiting" | "working" | "pick" | "modules" | "done" | "failed" | "stopped";
   step: string;
   created: number;
   usd: number;
   /** Plugins with a name like the one he typed. */
   options?: { name: string; maker: string; what: string }[];
+  /** The parts of a bundle, for ticking. `job` is there once one has been started. */
+  modules?: { name: string; what: string; pages: number; job?: string }[];
   message?: string;
   report?: Report;
 }

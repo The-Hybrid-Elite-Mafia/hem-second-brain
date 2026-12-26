@@ -1,6 +1,6 @@
 # Status
 
-**Phase:** 3, HEM Research. Built and tested with stand-ins for Claude and the web search. Research is off until its two keys are in Cloudflare. Phase 2, sync, is in use on the real phone, PC and GitHub.
+**Phase:** 3, HEM Research. Switched on, and in use by Steven. The parts added in 0.5.0 are tested with stand-ins for Claude and the web search. Phase 2, sync, is in use on the real phone, PC and GitHub.
 
 ## What works
 - Phase 1: vault, folders, editing, reading and source views, properties, tags, aliases, search, commands, templates, quick notes, problem log, Bin, export and import, hotkeys, tabs
@@ -11,6 +11,9 @@
 - Login, sync, picking between two versions, asking before many deletes
 
 - HEM Research, plugin: finds the plugin, reads the maker's manual, lists every control, checks reviews, forums, measurements and videos, and lists what it couldn't find. Save as a plugin note, or copy whole
+- Online manuals made of many pages: every page is read, up to 120, at no search cost
+- Bundles: a list of modules to tick. Each one gets its own job, report and build sheet
+- HEM Research, question: a straight answer to an everyday question
 - HEM Research, problem: finds fixes, says who each one worked for, and says so when nobody has a real one
 - MAKE MY BUILD SHEET: building instructions for a HEM version, made from a finished plugin report
 - A count of every Claude dollar and web search this app uses, with stops for one job, the day and the month
@@ -22,6 +25,8 @@
 - The most a call can cost is set aside before it goes out, so nothing can slip past the $25 month
 - Research runs on the server in small saved steps, so a locked phone doesn't stop it
 - Only the typed words go to the web search. My Rig and notes go only to Claude, only for problems, and never when marked `ai_access: never`
+- Every control on a build sheet gets a HEM name. The server refuses the original's word, and takes the other company's names out of the plans
+- A build sheet warns first when a third of the ranges and defaults are missing, or half of either
 - A build sheet's control list is copied from the report by the app, not written by the AI, so none can go missing
 - A note and a template can have the same name. Links go to the note
 - Logos are locked: the badge is the app icon and opening screen, the flat crown goes next to the name and on the browser tab
@@ -45,7 +50,7 @@
 - Real manuals from FabFilter, Waves and Universal Audio are read page by page
 
 ## Not tested
-- Research with the real Claude and the real web search. It needs the two keys
+- The 0.5.0 research steps with the real Claude. The manual reader is tested on a real online manual with 27 pages
 - How right a report is: three real plugins, every control checked against the manual, still to do
 - Whether a big manual fits in Cloudflare's free computing time. If it doesn't, the search service reads it instead
 - The graph's speed on the real phone
@@ -57,4 +62,4 @@
 - Working straight from a PC folder: phase 5
 
 ## Next
-The two research keys, then three real plugins and one real build sheet. See PLAN.md.
+One real module against its manual, then three real plugins and one real build sheet. See PLAN.md.

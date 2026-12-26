@@ -5,8 +5,8 @@ import { looksSecret } from "../vault/scan";
 import { fieldOf } from "../vault/schema";
 import { fillTemplate, placeFor, rigFields, templateFiles, withAutoTag } from "../vault/templates";
 import type { Vault } from "../vault/vault";
-import { markdownOf, MARKS } from "./markdown";
-import type { PluginReport, ProblemReport, Report, SheetReport } from "./types";
+import { esc, markdownOf, MARKS } from "./markdown";
+import type { AnswerReport, PluginReport, ProblemReport, Report, SheetReport } from "./types";
 
 export interface Change {
   name: string;
@@ -33,7 +33,7 @@ export function changesFor(r: PluginReport, had?: Fields): Change[] {
     ...(r.maker ? [{ name: "maker", value: r.maker, from: "The search" }] : []),
     ...r.fields.map((f) => ({ name: f.name, value: f.value, from: `${MARKS[f.mark]}: ${r.sources.find((s) => s.n === f.proof.source)?.title ?? f.proof.url}` })),
     ...(r.fields.some((f) => f.name === "version_latest") ? [{ name: "version_checked", value: r.date, from: "Today" }] : []),
-    ...(r.fields.some((f) => f.name === "latency_samples") ? [{ name: "latency_from", value: { maker: "maker", measured: "measured", guess: "forum", opinion: "forum" }[r.fields.find((f) => f.name === "latency_samples")!.mark], from: "The same source" }] : []),
+    ...(r.fields.some((f) => f.name === "latency_samples") ? [{ name: "latency_from", value: { maker: "maker", measured: "measured", guess: "forum", opinion: "forum", mine: "tested" }[r.fields.find((f) => f.name === "latency_samples")!.mark], from: "The same source" }] : []),
     ...(r.manual ? [{ name: "manual_url", value: r.manual.url, from: r.manual.title }] : []),
     ...(r.product ? [{ name: "product_url", value: r.product, from: "The maker's site" }] : []),
   ];
@@ -46,7 +46,7 @@ export function changesFor(r: PluginReport, had?: Fields): Change[] {
   });
 }
 
-const sourceList = (r: Report) => [...new Set(r.sources.map((s) => s.url))].slice(0, 40);
+const sourceList = (r: Report) => [...new Set(r.sources.map((s) => s.url).filter(Boolean))].slice(0, 40);
 const template = (type: string, now: Date) => templateFiles(now).find((t) => t.text.includes(`\ntype: ${type}\n`))!.text;
 const putAll = (head: string, fields: Fields) => {
   let out = head;
@@ -83,6 +83,13 @@ export async function saveProblem(vault: Vault, r: ProblemReport, now = new Date
   const { head, body } = splitNote(fillTemplate(template("problem", now), name, now, fields));
   const own = body.replace(/\n*## Sources\s*$/, "\n");
   return vault.create(place.folder, vault.freeName(place.name), `${head}${own}\n## Research, ${r.date}\n\n${markdownOf(r)}`);
+}
+
+export async function saveAnswer(vault: Vault, r: AnswerReport, now = new Date()): Promise<string> {
+  const title = vault.freeName(safeName(r.title, 90) || "Question");
+  let { head } = splitNote(fillTemplate(template("research", now), title, now, {}));
+  head = putAll(head, { proof: "sourced", source_urls: sourceList(r) });
+  return vault.create(placeFor("research", title, now).folder, title, `${head}\n# ${title}\n\n${r.title === title ? "" : `**Question:** ${esc(r.title)}\n\n`}${markdownOf(r)}`);
 }
 
 /** The sheet gets a note of its own beside the plugin note, and the plugin note gets a link to it. */

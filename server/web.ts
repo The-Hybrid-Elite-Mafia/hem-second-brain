@@ -3,7 +3,7 @@ import { getDocumentProxy } from "unpdf";
 import type { Env } from "./index";
 import { Trouble } from "./trouble";
 import type { Money } from "./money";
-import { morePages, type Part } from "./proof";
+import { manualTree, pageText, type Part } from "./proof";
 
 export interface Found {
   title: string;
@@ -111,16 +111,43 @@ export class Web {
     return r && !r.pdf ? { html: new TextDecoder().decode(r.bytes), url: r.url } : undefined;
   }
 
-  /** A manual, page by page. `careful` leaves the PDF to Tavily, for one that was too much for this server. */
-  async manual(url: string, careful = false): Promise<Part[]> {
+  /** The first page of a manual: a whole PDF, or one web page and the addresses of the others that belong to it. */
+  async manual(url: string, name: string, careful = false): Promise<{ parts: Part[]; root: string; more: string[] }> {
     const r = careful ? undefined : await this.get(url);
     if (r?.pdf) {
       const parts = await pdfPages(r.bytes, url).catch(() => []);
-      if (parts.length) return parts;
+      if (parts.length) return { parts, root: "", more: [] };
+    } else if (r) {
+      const html = new TextDecoder().decode(r.bytes);
+      const { root, pages } = manualTree(html, r.url, name);
+      const { title, text } = pageText(html);
+      if (text.length > 300) return { parts: [{ url: r.url, place: title, text }], root, more: pages };
+      if (pages.length) return { parts: [], root, more: [r.url, ...pages] };
     }
-    const more = r && !r.pdf ? morePages(new TextDecoder().decode(r.bytes), r.url) : [];
-    const texts = await this.read([url, ...more]);
-    return [...texts].map(([u, text], i) => ({ url: u, text, ...(texts.size > 1 && { place: `part ${i + 1}` }) }));
+    const texts = await this.read([url]);
+    return { parts: [...texts].map(([u, text]) => ({ url: u, text })), root: "", more: [] };
+  }
+
+  /** More pages of the same online manual. Reading them here is free. The search service only gets the ones that won't open. */
+  async pages(urls: string[], root: string, name: string): Promise<{ parts: Part[]; more: string[]; failed: string[] }> {
+    const got = new Map<string, Part>();
+    const more = new Set<string>();
+    const failed: string[] = [];
+    const queue = [...urls];
+    // Cloudflare allows six open connections at once.
+    await Promise.all(
+      Array.from({ length: 5 }, async () => {
+        for (let url = queue.shift(); url; url = queue.shift()) {
+          const r = await this.html(url);
+          const page = r && pageText(r.html);
+          if (page && page.text.length > 100) got.set(url, { url: r.url, place: page.title, text: page.text });
+          else failed.push(url);
+          if (r) for (const u of manualTree(r.html, r.url, name).pages) if (u.startsWith(root)) more.add(u);
+        }
+      }),
+    );
+    if (failed.length) for (const [u, text] of await this.read(failed)) got.set(u, { url: u, place: /^#+ (.{2,80})$/m.exec(text)?.[1], text });
+    return { parts: urls.flatMap((u) => got.get(u) ?? []), more: [...more], failed: failed.filter((u) => !got.has(u)) };
   }
 }
 

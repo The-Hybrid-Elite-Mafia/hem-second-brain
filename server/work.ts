@@ -1,6 +1,6 @@
 import type { Ask, Fact, FieldGuess, JobView, Report } from "../src/research/types";
 import type { Claude } from "./claude";
-import { findQuote, hideSerials, markFor, numbersFit, type Source } from "./proof";
+import { clean, findQuote, hideSerials, markFor, numbersFit, type Source } from "./proof";
 import type { Web } from "./web";
 
 /** What a job has in its hands during one step. Everything in `data` and `sources` is kept between steps. */
@@ -15,7 +15,7 @@ export interface Work<D> {
   /** The finished research a build sheet is made from. */
   load: (id: string) => Report | undefined;
 }
-export type Next = { step: string } | { options: NonNullable<JobView["options"]> } | { report: Omit<Report, "date" | "model" | "usd"> };
+export type Next = { step: string } | { options: NonNullable<JobView["options"]> } | { modules: { name: string; what: string; parts: number[] }[] } | { report: Omit<Report, "date" | "model" | "usd"> };
 // biome-ignore lint: each job knows its own data
 export type Steps = Record<string, { says: string; run: (w: Work<any>) => Promise<Next> }>;
 
@@ -36,7 +36,7 @@ Every "quote" must be copied letter for letter from the page it came from, in on
 export const pages = (sources: Source[]) =>
   sources.map((s) => `<page number="${s.n}" kind="${s.kind}" title="${s.title.replace(/["<>]/g, "'")}" address="${s.url.replace(/["<>]/g, "")}">\n${s.parts.map((p) => (p.place ? `[${p.place}]\n` : "") + hideSerials(p.text)).join("\n").replace(/<\/?page/gi, "(page")}\n</page>`).join("\n\n");
 
-export const clean = (s: unknown, max = 600) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+export { clean };
 
 export interface RawFact {
   topic: Fact["topic"];

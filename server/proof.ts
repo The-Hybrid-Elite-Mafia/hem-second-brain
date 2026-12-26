@@ -12,6 +12,7 @@ export interface Source extends SourceInfo {
 }
 
 /** Letters and numbers only, so line breaks and curly quotes don't matter. Signs that change a number's meaning stay. */
+export const clean = (s: unknown, max = 600) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 export const plain = (s: string) =>
   s
     .normalize("NFKC")
@@ -62,6 +63,7 @@ export function numbersFit(text: string, quote: string, names = "") {
 
 const MEASURED = /measur|analy[sz]er|plugin ?doctor|\btested\b|\bbench|null(?:s|ed)? test|we got|i got|reports? (?:a )?latency|reported latency/i;
 export function markFor(source: SourceInfo, basis: string, quote: string): Mark {
+  if (source.kind === "note") return "mine";
   if (basis === "opinion") return "opinion";
   if (source.kind === "maker" || source.kind === "manual") return "maker";
   return basis === "measured" && MEASURED.test(quote) && /\d/.test(quote) ? "measured" : "guess";
@@ -105,23 +107,30 @@ export const mentions = (text: string, name: string) => {
   return digits.every((w) => have.has(w)) && words.filter((w) => have.has(w)).length / words.length >= 0.6;
 };
 
+/** Every normal link on a page. Some sites write href=/page with no quote marks, and that counts too. */
+export function linksIn(html: string, base: string): { url: URL; words: string }[] {
+  const out: { url: URL; words: string }[] = [];
+  for (const m of html.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))[^>]*>([\s\S]{0,400}?)<\/a>/gi)) {
+    try {
+      const url = new URL((m[1] ?? m[2] ?? m[3] ?? "").replaceAll("&amp;", "&").trim(), base);
+      if (!/^https?:$/.test(url.protocol)) continue;
+      url.hash = "";
+      out.push({ url, words: m[4]!.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() });
+    } catch {
+      // Not a link.
+    }
+  }
+  return out;
+}
+
 /** Links on a page that look like a manual, best first. */
 export function manualLinks(html: string, base: string, name: string): string[] {
   const found = new Map<string, number>();
   const want = tokens(name);
-  for (const m of html.matchAll(/<a\b[^>]*?href\s*=\s*["']([^"'<>]+)["'][^>]*>([\s\S]{0,400}?)<\/a>/gi)) {
-    const words = m[2]!.replace(/<[^>]*>/g, " ");
-    let url: URL;
-    try {
-      url = new URL(m[1]!.replaceAll("&amp;", "&"), base);
-    } catch {
-      continue;
-    }
-    if (!/^https?:$/.test(url.protocol)) continue;
-    url.hash = "";
+  for (const { url, words } of linksIn(html, base)) {
     const both = `${url.pathname} ${words}`.toLowerCase();
     let score = 0;
-    if (/manual|user[\s_-]*guide|owner'?s|documentation|handbook/.test(both)) score += 5;
+    if (/manual|user[\s_-]*guide|owner'?s|documentation|handbook/.test(both) || /^(?:docs|manuals?)\./.test(url.hostname)) score += 5;
     else if (!/\.pdf$/i.test(url.pathname)) continue;
     if (/\.pdf$/i.test(url.pathname)) score += 4;
     if (/licen|eula|privacy|terms|warranty|install|release.?notes|catalog/.test(both)) score -= 6;
@@ -131,21 +140,54 @@ export function manualLinks(html: string, base: string, name: string): string[] 
   return [...found].sort((a, b) => b[1] - a[1]).map(([u]) => u).slice(0, 5);
 }
 
-/** Other pages of the same online manual. */
-export function morePages(html: string, base: string): string[] {
-  const dir = base.replace(/[?#].*$/, "").replace(/[^/]*$/, "");
-  if (new URL(dir).pathname.split("/").filter(Boolean).length < 2) return [];
-  const out = new Set<string>();
-  for (const m of html.matchAll(/href\s*=\s*["']([^"'<>]+)["']/gi)) {
-    try {
-      const u = new URL(m[1]!.replaceAll("&amp;", "&"), base);
-      u.hash = "";
-      if (u.href.startsWith(dir) && u.href !== base && !/\.(?:png|jpe?g|gif|svg|css|js|zip|exe|dmg|ico|xml|webp)$/i.test(u.pathname)) out.add(u.href);
-    } catch {
-      // Not a link.
-    }
+const NOT_MANUAL = /\/(?:print|search|tags?|categor(?:y|ies)|site-notices|legal|privacy|license-information|login|account|cart)(?:[/.]|$)|\.(?:png|jpe?g|gif|svg|css|js|zip|exe|dmg|pkg|ico|xml|webp|webmanifest|mp[34]|pdf)$/i;
+const LANGUAGE = /\/(?:de|fr|es|it|ja|jp|ko|zh|pt|ru|nl)(?:[-_][a-z]{2,4})?\//i;
+
+/**
+ * An online manual is often many pages. This finds the folder they share and every page in it, from any one page.
+ * The folder is the one named after the product, or else the closest one above this page that holds at least three other pages.
+ */
+export function manualTree(html: string, page: string, name = ""): { root: string; pages: string[] } {
+  const here = new URL(page);
+  here.hash = here.search = "";
+  const all = new Map<string, URL>();
+  for (const { url } of linksIn(html, page)) {
+    url.search = "";
+    if (url.origin === here.origin && !NOT_MANUAL.test(url.pathname) && !(LANGUAGE.test(url.pathname) && !LANGUAGE.test(here.pathname))) all.set(url.href.replace(/\/$/, ""), url);
   }
-  return [...out].slice(0, 15);
+  all.delete(here.href.replace(/\/$/, ""));
+  const steps = here.pathname.replace(/[^/]*$/, "").split("/").filter(Boolean);
+  // The top of a whole site is never a manual, unless the site is only for manuals.
+  const lowest = /^(?:docs?|manuals?|help|support|kb)\./i.test(here.hostname) ? 0 : 1;
+  const named = steps.findIndex((s) => squeeze(s).length > 2 && (squeeze(name).startsWith(squeeze(s)) || (name && squeeze(s).startsWith(squeeze(name)))));
+  for (const n of [...(named >= 0 ? [named + 1] : []), ...steps.map((_, i) => steps.length - i), 0].filter((n) => n >= lowest)) {
+    const root = `${here.origin}/${steps.slice(0, n).map((s) => `${s}/`).join("")}`;
+    const pages = [...all.values()].filter((u) => u.href.startsWith(root)).map((u) => u.href);
+    if (pages.length >= (n === named + 1 && named >= 0 ? 1 : 3)) return { root, pages };
+  }
+  return { root: "", pages: [] };
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", hellip: "…", deg: "°", times: "×", minus: "−", plusmn: "±", micro: "µ", infin: "∞" };
+const decode = (s: string) => s.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (m, d, x, n) => (n ? (ENTITIES[n] ?? m) : String.fromCodePoint(Math.min(0x10ffff, d ? Number(d) : Number.parseInt(x, 16)))));
+/** The words of a web page. Headings get a # in front, so they can be told apart. */
+export function pageText(html: string): { title: string; text: string } {
+  const title = decode(/<title[^>]*>([^<]*)/i.exec(html)?.[1] ?? "").trim();
+  const h1 = decode((/<h1\b[^>]*>([\s\S]{0,300}?)<\/h1>/i.exec(html)?.[1] ?? "").replace(/<[^>]*>/g, "")).trim();
+  let s = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|svg|noscript|template|nav|footer)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  const main = /<(main|article)\b[^>]*>([\s\S]*)<\/\1\s*>/i.exec(s)?.[2];
+  if (main && main.length > 200) s = main;
+  s = s.replace(/\s+/g, " ").replace(/<h([1-6])\b[^>]*>/gi, "\n# ").replace(/<\/t[dh]\s*>/gi, " | ").replace(/<\/?(?:p|div|li|ul|ol|tr|table|h[1-6]|br|section|dt|dd|blockquote|pre)\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, "");
+  const text = decode(s).replace(/[ \t\u00a0]+/g, " ").replace(/ ?\n[ \n]*/g, "\n").trim();
+  return { title: h1 || title, text };
+}
+
+/** Headings in the manual that no control on the list is named after. A good place to look for missed ones. */
+export function loneHeadings(parts: Part[], names: string[]): string[] {
+  const have = names.map(squeeze);
+  const out = new Set<string>();
+  for (const p of parts) for (const m of p.text.matchAll(/^# (.{2,60})$/gm)) if (!have.some((n) => n && (n.includes(squeeze(m[1]!)) || squeeze(m[1]!).includes(n)))) out.add(m[1]!.trim());
+  return [...out].slice(0, 150);
 }
 
 /** One manual can cover a hundred plugins. This keeps the run of pages that names this one the most. */

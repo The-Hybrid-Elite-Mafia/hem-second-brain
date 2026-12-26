@@ -102,7 +102,7 @@ async function api(req: Request, url: URL, env: Env): Promise<Response> {
     // Looking never changes anything, and changing something is never a plain link.
     const looking = ["usage", "jobs", "job"].includes(asked[1]!);
     if (looking !== (req.method === "GET")) throw new Trouble("not-found", "There is nothing here.", 404);
-    if (["start", "pick", "again"].includes(asked[1]!) && !(env.ANTHROPIC_API_KEY && env.TAVILY_API_KEY)) throw new Trouble("not-ready", "Research needs its two keys in Cloudflare first.", 503);
+    if (["start", "pick", "modules", "again"].includes(asked[1]!) && !(env.ANTHROPIC_API_KEY && env.TAVILY_API_KEY)) throw new Trouble("not-ready", "Research needs its two keys in Cloudflare first.", 503);
     let body: Record<string, unknown> = { id: asked[2] };
     if (!looking) {
       const sent = await req.text();

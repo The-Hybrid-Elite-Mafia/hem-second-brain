@@ -1,7 +1,8 @@
 // Turns a finished piece of research into the text of a note. What's on screen, what's saved and what's copied are the same words.
-import type { Control, Fact, Mark, PluginReport, ProblemReport, Proof, Report, SheetReport, SourceInfo, Topic } from "./types";
+import { gapsIn, gapWords } from "./gaps";
+import type { AnswerReport, Control, Fact, Mark, PluginReport, ProblemReport, Proof, Report, SheetReport, SourceInfo, Topic } from "./types";
 
-export const MARKS: Record<Mark, string> = { maker: "From the maker", measured: "Measured", guess: "Guess", opinion: "Opinion" };
+export const MARKS: Record<Mark, string> = { maker: "From the maker", measured: "Measured", guess: "Guess", opinion: "Opinion", mine: "From your notes" };
 
 /** Words from the web as plain text, so nothing in them turns into a link, a tag or a heading. */
 export const esc = (s: string) =>
@@ -27,7 +28,12 @@ class Notes {
     let n = this.seen.get(key);
     if (!n) {
       this.seen.set(key, (n = this.seen.size + 1));
-      const title = this.sources.find((s) => s.n === p.source)?.title ?? p.url;
+      const source = this.sources.find((s) => s.n === p.source);
+      const title = source?.title ?? p.url;
+      if (source?.kind === "note") {
+        this.lines.push(`[^${this.prefix}${n}]: Your note [[${title.replace(/[[\]|#]/g, "")}]], read ${this.date}: "${esc(p.quote)}"`);
+        return `[^${this.prefix}${n}]`;
+      }
       this.lines.push(`[^${this.prefix}${n}]: [${esc(title)}${p.place ? `, ${p.place}` : ""}](${address(p.url)}), read ${this.date}: "${esc(p.quote)}"`);
     }
     return `[^${this.prefix}${n}]`;
@@ -114,6 +120,30 @@ export function problemMarkdown(r: ProblemReport, o: { prefix?: string } = {}) {
   ].join("");
 }
 
+/** The short answer first, then what else matters, then any steps. */
+export function answerMarkdown(r: AnswerReport, o: { prefix?: string } = {}) {
+  const notes = new Notes(r.sources, r.date, o.prefix);
+  const say = (p: AnswerReport["points"][number]) => `${stop(esc(p.text))} *${MARKS[p.mark]}* ${notes.ref(p.proof)}`;
+  const [first, ...rest] = r.points;
+  // Written first, so its source is number 1.
+  const head = first ? `**${stop(esc(first.text))}** *${MARKS[first.mark]}* ${notes.ref(first.proof)}\n\n` : "**I couldn't find an answer to this.** No page I read has one.\n\n";
+  const out: string[] = [];
+  let step = 0;
+  for (const p of rest) {
+    step = p.step ? step + 1 : 0;
+    // A new list starts when it goes from talk to steps, or back.
+    if (out.length && (p.step ? step === 1 : /^\d/.test(out.at(-1)!))) out.push("");
+    out.push(p.step ? `${step}. ${say(p)}` : `- ${say(p)}`);
+  }
+  return [
+    head,
+    out.length ? `${out.join("\n")}\n\n` : "",
+    section("What I couldn't find", bullets(r.missing.map(esc))),
+    notes.end(),
+    `\n${about(r)}\n`,
+  ].join("");
+}
+
 const zero = /^(?:0(?:[.,]0+)?\s*(?:db|%|ms|hz|cents?|st|semitones?)?|off|zero|nothing to set)\.?$/i;
 
 /** The full set of building instructions. The control list comes from the report itself, so none can go missing. */
@@ -155,18 +185,23 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
         .map(({ c, i }) => {
           const plan = r.plans[i]!;
           const none = "not worked out. Do this before building.";
-          return `- [ ] **C${i + 1}** ${controlLine(c, notes.ref, guessedControls.get(i) ?? MARKS[c.mark])}${gaps.has(i) ? ` *${gaps.get(i)}*` : ""}\n  - HEM version starts at: ${stop(esc(plan.hemStart) || "0")}${plan.startWhy && !zero.test(plan.hemStart) ? ` ${stop(esc(plan.startWhy))}` : ""}\n  - Build: ${stop(esc(plan.build)) || none}\n  - Test: ${stop(esc(plan.test)) || none}`;
+          const own = plan.hemName ? `**HEM name: ${esc(plan.hemName)}**` : "**HEM name: ask Steven**";
+          return `- [ ] **C${i + 1}** ${own}${plan.hemChoices ? `\n  - HEM names for the choices: ${stop(esc(plan.hemChoices))}` : ""}\n  - In the original: ${controlLine(c, notes.ref, guessedControls.get(i) ?? MARKS[c.mark])}${gaps.has(i) ? ` *${gaps.get(i)}*` : ""}\n  - HEM version starts at: ${stop(esc(plan.hemStart) || "0")}${plan.startWhy && !zero.test(plan.hemStart) ? ` ${stop(esc(plan.startWhy))}` : ""}\n  - Build: ${stop(esc(plan.build)) || none}\n  - Test: ${stop(esc(plan.test)) || none}`;
         })
         .join("\n")}`,
   );
   const meters = p.controls.flatMap((c, i) => (/meter|display/.test(c.kind) ? [`C${i + 1} ${esc(c.name)}: ${stop(esc(c.what) || "what it shows was not found")}`] : []));
   const total = p.controls.length;
+  const g = gapsIn(p);
   return [
-    `Paste this whole sheet into Claude Code. ${about(r)}\n\nIt is made from research on ${esc(p.title)}${p.maker ? ` by ${esc(p.maker)}` : ""}, which is only the thing we learn from. The name of the HEM version: **ask Steven. Don't make one up.**\n\n`,
+    `Paste this whole sheet into Claude Code. ${about(r)}\n\nIt is made from research on ${esc(p.title)}${p.maker ? ` by ${esc(p.maker)}` : ""}, which is only the thing we learn from. The name of the HEM version: **ask Steven. Don't pick one yourself.**${r.names?.length ? ` Ideas to show Steven: ${r.names.map(esc).join(", ")}. Nobody has checked if these names are taken.` : ""}\n\n${g.thin ? `**WARNING: this sheet has big gaps.** ${gapWords(g)} Those are listed under ASSUMED. Find them out or ask Steven before building those controls.\n\n` : ""}`,
     section(
       "Rules",
       bullets([
-        `Our own name, our own layout and look, our own code. Never use the name, logo, artwork, presets or code of ${esc(p.maker || "the other company")}, not in the plugin, the code, the file names or the repo. If a control below has a made-up brand name, give ours its own name.`,
+        `Our own names, our own layout and look, our own code. Never use the names, logo, artwork, layout, presets or code of ${esc(p.maker || "the other company")}, not in the plugin, the code, the parameter list, the file names or the repo.`,
+        "Every control below has a HEM name. Use that one on the screen and in the code. The original's word is only there so the research can be looked up.",
+        "The look is HEM's own. Don't copy the original's layout, colors, graphics or screen shapes, and don't work from pictures of it. Show Steven the layout before you finish it.",
+        "Presets are made from scratch by ear. Don't copy the original's preset names or settings.",
         "Never take their plugin apart: no decompiling, no opening its files. Listen, measure and read only.",
         "C++23 on the HEM Hybrid Core. No JUCE. Read the Hybrid Core first and use what's there.",
         "Build a VST3 and a standalone. The standalone uses ASIO.",
@@ -212,6 +247,6 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
   ].join("");
 }
 
-export const markdownOf = (r: Report, o?: { prefix?: string }) => (r.type === "plugin" ? pluginMarkdown(r, o) : r.type === "problem" ? problemMarkdown(r, o) : sheetMarkdown(r, o));
+export const markdownOf = (r: Report, o?: { prefix?: string }) => (r.type === "plugin" ? pluginMarkdown(r, o) : r.type === "problem" ? problemMarkdown(r, o) : r.type === "question" ? answerMarkdown(r, o) : sheetMarkdown(r, o));
 /** What the copy button gives. */
 export const copyText = (r: Report) => `# ${r.type === "sheet" ? `HEM build sheet, from research on ${r.plugin.title}` : r.title}\n\n${markdownOf(r)}`;

@@ -72,13 +72,14 @@ try {
   assert.deepEqual(r.fields.find((f) => f.name === "formats").value, ["vst3", "au", "aax"]);
   check("facts are marked maker, measured or opinion by the server");
 
-  near(p.usd, 4 * EACH);
+  // Five questions for one plugin: which one, is it a bundle, controls, missed ones, facts.
+  near(p.usd, 5 * EACH);
   const u = (await call("/research/usage")).body;
-  near(u.month.usd, 4 * EACH);
+  near(u.month.usd, 5 * EACH);
   assert.equal(u.month.cap, 25);
   // Two to find it, five around it, and two pages read in one go.
   assert.equal(u.searches.used, 8);
-  near(u.average.plugin.usd, 4 * EACH);
+  near(u.average.plugin.usd, 5 * EACH);
   check("dollars and searches are counted exactly");
 
   const sent = web.claude.map((c) => c.body);
@@ -122,6 +123,52 @@ try {
   assert.match((await call.run({ type: "problem", text: "nothing out there" })).message, /found no pages/);
   web.noPages = false;
   check("an unclear name asks, and a name that isn't there says so");
+
+  assert.deepEqual(sh.names, ["Made Up Name"], "a name with theirs in it got through");
+  assert.deepEqual(sh.plans.map((x) => x.hemName), ["Trigger Level", "Pressure", "Own name 2", "Own name 3"]);
+  Object.assign(web, { stubborn: true, brand: true });
+  const stub = (await call.run({ type: "sheet", text: "Squish 7", from: p.id })).report;
+  Object.assign(web, { stubborn: false, brand: false });
+  assert.equal(stub.plans[0].hemName, "");
+  assert.match(stub.missing.join(), /Our own name for: Threshold\. Steven has to pick one/);
+  assert.ok(!/squish|example audio/i.test(JSON.stringify([stub.plans, stub.path, stub.parts.map((x) => [x.name, x.method, x.steps])])));
+  assert.equal(stub.plans[1].build, "Works like the original for C1");
+  check("every control gets a HEM name of its own, and none of their names get into the plans");
+
+  const b = await call.run({ type: "plugin", text: "Suite 3" });
+  assert.equal(b.state, "modules", b.message);
+  assert.deepEqual(b.modules.map((m) => [m.name, m.pages]), [["Gate", 2], ["Echo", 2]]);
+  assert.equal((await call("/research/modules", { id: b.id, n: [] })).status, 400);
+  const twoIds = (await call("/research/modules", { id: b.id, n: [0, 1] })).body.ids;
+  assert.deepEqual((await call("/research/modules", { id: b.id, n: [0] })).body.ids, [twoIds[0]], "a second tap paid twice");
+  const [gate, echo] = [await call.done(twoIds[0]), await call.done(twoIds[1])];
+  assert.deepEqual([gate.state, echo.state], ["done", "done"], gate.message ?? echo.message);
+  assert.deepEqual([gate.report.title, echo.report.title], ["Suite 3 Gate", "Suite 3 Echo"]);
+  assert.deepEqual(gate.report.controls.map((c) => [c.name, c.range, c.start]), [["Floor", "-80 dB to 0 dB", "-20 dB"], ["Output", "-60 dB to 10 dB", "0 dB"], ["Hold", "0 ms to 500 ms", "50 ms"]]);
+  assert.match(gate.report.controls[0].proof.url, /\/docs\/suite3\/gate\//);
+  assert.match(gate.report.controls[1].proof.url, /\/docs\/suite3\/global\//);
+  assert.ok(gate.report.controls.every((c) => c.mark === "maker"));
+  assert.match(gate.report.manual.url, /gate\/$/);
+  assert.deepEqual((await call(`/research/job/${b.id}`)).body.modules.map((m) => m.job), twoIds);
+  assert.match(echo.report.missing.join("\n"), /The range of: Time/);
+  assert.equal((await call.run({ type: "sheet", text: "Suite 3 Gate", from: gate.id })).state, "done");
+  check("a bundle: every manual page is read, the modules can be ticked, and each gets its own report and sheet");
+
+  const direct = await call.run({ type: "plugin", text: "Suite 3 Gate" });
+  assert.deepEqual([direct.state, direct.report?.title, direct.report?.controls.length], ["done", "Suite 3 Gate", 3]);
+  web.deadPage = true;
+  const dead = await call.run({ type: "plugin", text: "Suite 3 Gate " + "again" });
+  web.deadPage = false;
+  assert.match(dead.report.missing.join("\n"), /because they wouldn't open: .*global/);
+  check("one module asked for by name skips the list, and a page that won't open is named");
+
+  web.searches.length = 0;
+  const q = await call.run({ type: "question", text: "How much latency does Squish 7 have?", rig: "daw: Private DAW 9 on a made up computer" });
+  assert.equal(q.state, "done", q.message);
+  assert.deepEqual(q.report.points.map((x) => x.mark), ["measured", "mine"]);
+  assert.equal(q.report.fixes, undefined);
+  assert.ok(!/private/i.test(JSON.stringify(web.searches)));
+  check("a question gets an answer, not fixes, and his rig stays out of the search");
 
   web.noManual = true;
   const bare = (await call.run({ type: "plugin", text: "Squish 7 bare" })).report;
@@ -189,22 +236,26 @@ try {
   check("odd requests are refused");
 
   // A big made-up bill, so the caps are reached without using real money.
+  const caps = await startServer(PORT + 2, { ...gh, ...webVars(PORT + 60) });
+  others.push(caps);
+  const c3 = calls(caps);
+  await c3("/login", { key: KEY });
   web.usage = { input_tokens: 0, output_tokens: 460_000 };
-  const big = await call.run({ type: "problem", text: "one very big answer" });
+  const big = await c3.run({ type: "problem", text: "one very big answer" });
   assert.equal(big.state, "failed");
   assert.match(big.message, /one job could go past \$2/);
-  await call.run({ type: "problem", text: "another big one" });
-  const day = await call("/research/start", { type: "plugin", text: "over the day" });
+  await c3.run({ type: "problem", text: "another big one" });
+  const day = await c3("/research/start", { type: "plugin", text: "over the day" });
   assert.deepEqual([day.status, day.body.error], [402, "day-cap"]);
-  await call("/research/daycap", { usd: 25 });
-  for (let i = 0; i < 12; i++) if ((await call("/research/start", { type: "plugin", text: `month ${i}` })).status === 402) break;
-    else for (const j of (await call("/research/jobs")).body.filter((x) => ["waiting", "working"].includes(x.state))) await call.done(j.id);
+  await c3("/research/daycap", { usd: 25 });
+  for (let i = 0; i < 12; i++) if ((await c3("/research/start", { type: "plugin", text: `month ${i}` })).status === 402) break;
+    else for (const j of (await c3("/research/jobs")).body.filter((x) => ["waiting", "working"].includes(x.state))) await c3.done(j.id);
   const asks = web.claude.length;
-  const over = await call("/research/start", { type: "plugin", text: "over the month" });
+  const over = await c3("/research/start", { type: "plugin", text: "over the month" });
   assert.deepEqual([over.status, over.body.error], [402, "cap"]);
   assert.match(over.body.message, /of its \$25\.00 for the month/);
   assert.equal(web.claude.length, asks);
-  const total = (await call("/research/usage")).body.month.usd;
+  const total = (await c3("/research/usage")).body.month.usd;
   assert.ok(total <= 25 + 4.6, `it got to ${total}`);
   check("the job, day and month caps stop it before Claude is asked");
 

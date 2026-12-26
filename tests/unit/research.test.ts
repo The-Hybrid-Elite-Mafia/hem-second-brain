@@ -1,10 +1,12 @@
 // Everything here is made up: the plugins, the companies, the people and the numbers.
 import { describe, expect, it } from "vitest";
 import { copyText, esc, markdownOf } from "../../src/research/markdown";
-import { changesFor, noteFor, privateParts, relatedNotes, savePlugin, saveProblem, saveSheet } from "../../src/research/save";
+import { changesFor, noteFor, privateParts, relatedNotes, savePlugin, saveAnswer, saveProblem, saveSheet } from "../../src/research/save";
 import type { Control, PluginReport, ProblemReport, Proof, SheetReport } from "../../src/research/types";
 import { costOf, Money, mostFor, type Sql } from "../../server/money";
-import { findQuote, hideSerials, kindOf, manualLinks, markFor, mentions, neverMaker, numbersFit, rightPages, type Source } from "../../server/proof";
+import { findQuote, hideSerials, kindOf, loneHeadings, manualLinks, manualTree, markFor, mentions, neverMaker, numbersFit, pageText, rightPages, type Source } from "../../server/proof";
+import { gapsIn } from "../../src/research/gaps";
+import { finishAnswer } from "../../server/answer";
 import { AI } from "../../server/settings";
 import { splitNote } from "../../src/vault/note";
 import { templateFiles } from "../../src/vault/templates";
@@ -189,7 +191,72 @@ describe("the report as a note", () => {
   });
 });
 
+const online = `<html><head><title>Gate - Suite 3</title></head><body><nav>${["gate", "reverb", "delay", "global"].map((p) => `<a class=x href=/suite3/docs/${p}/>${p}</a>`).join("")}<a href=/suite3/print>All</a><a href=/other9/docs/>Other</a><a href='/suite3/docs/gate/#top'>Top</a></nav><main><h1>Gate</h1><p>${"The gate turns quiet parts down. ".repeat(10)}</p><h2 id=t>Threshold</h2><p>Range: &#45;60&nbsp;dB to 0&nbsp;dB.</p><p>Default: 0 dB.</p></main></body></html>`;
+describe("manuals made of many web pages", () => {
+  it("finds every page from any one of them, with or without quote marks in the links", () => {
+    const t = manualTree(online, "https://docs.example.com/suite3/docs/gate/", "Suite 3");
+    expect(t.root).toBe("https://docs.example.com/suite3/");
+    expect(t.pages).toEqual(["reverb", "delay", "global"].map((p) => `https://docs.example.com/suite3/docs/${p}/`));
+    expect(manualTree(online, "https://docs.example.com/suite3/docs/gate/").root).toBe("https://docs.example.com/suite3/docs/");
+    expect(manualTree('<a href="/a">1</a><a href="/b">2</a><a href="/c">3</a>', "https://www.example.com/suite3").pages).toEqual([]);
+  });
+  it("reads the words of a page, with headings, and without the menu", () => {
+    const p = pageText(online);
+    expect(p.title).toBe("Gate");
+    expect(p.text).toContain("# Threshold\nRange: -60 dB to 0 dB.\nDefault: 0 dB.");
+    expect(p.text).not.toContain("reverb");
+    expect(loneHeadings([{ url: "", text: p.text }], ["Gate"])).toEqual(["Threshold"]);
+  });
+});
+
+describe("a report too thin to build from", () => {
+  const c = (kind: string, range: string, start: string) => ({ ...plugin().controls[0]!, kind, range, start });
+  it("counts what's missing, and doesn't ask a meter or a button for a range", () => {
+    expect(gapsIn({ controls: [c("knob", "0 to 1", "0"), c("knob", "0 to 1", ""), c("meter", "", ""), c("button", "", ""), c("switch", "", "")] }).thin).toBe(false);
+    expect(gapsIn({ controls: [c("knob", "", ""), c("knob", "0 to 1", ""), c("knob", "0 to 1", "1")] }).thin).toBe(true);
+    expect(gapsIn({ controls: [] }).thin).toBe(true);
+  });
+  it("puts a warning on the sheet itself", () => {
+    const s = sheet();
+    s.plugin.controls = s.plugin.controls.map((x) => ({ ...x, range: "", start: "" }));
+    expect(markdownOf(s)).toContain("WARNING: this sheet has big gaps.");
+  });
+});
+
+describe("a plain question", () => {
+  const src = (): Source[] => [web, { n: 3, title: "My Rig", url: "", kind: "note", parts: [{ url: "", text: "interface: Made Up 4 at 48 kHz" }] }];
+  const p = (text: string, source: number, quote: string, basis = "stated", step = false) => ({ text, source, quote, basis, step });
+  const r = { ...finishAnswer("What rate do I use?", { makerPages: [], missing: [], points: [p("You use 48 kHz.", 3, "interface: Made Up 4 at 48 kHz"), p("64 samples is about 1.33 ms.", 2, "I measured 64 samples at 48 kHz", "worked out"), p("Set it to 96.", 2, "I measured 64 samples at 48 kHz"), p("Open the panel.", 2, "I measured 64 samples at 48 kHz", "stated", true)] }, src()), date: "2026-12-26", model: "M", usd: 0.1 };
+  it("answers first, marks his own notes and its own math, and drops what no page says", () => {
+    expect(r.points.map((x) => x.mark)).toEqual(["mine", "guess", "guess"]);
+    const md = markdownOf(r);
+    expect(md.split("\n")[0]).toBe("**You use 48 kHz.** *From your notes* [^1]");
+    expect(md).toContain("[^1]: Your note [[My Rig]]");
+    expect(md).toContain("\n\n1. Open the panel.");
+    expect(md).toContain("Proof for 1 other thing");
+    expect(md).not.toMatch(/Fixes|\]\(\)/);
+    expect(markdownOf({ ...r, points: [] })).toContain("I couldn't find an answer");
+    footnotesFit(md);
+  });
+  it("saves as a note under Research", async () => {
+    const v = await start();
+    const path = await saveAnswer(v, r);
+    expect(path).toMatch(/^Research\/What rate do I use/);
+    expect(v.entries.get(path)!.fields.proof).toBe("sourced");
+  });
+});
+
 describe("the build sheet", () => {
+  it("leads with the HEM name, and keeps the original's word only for looking it up", () => {
+    const s = sheet();
+    s.names = ["Made Up Name"];
+    s.plans[0] = { ...s.plans[0]!, hemName: "Trigger Level", hemChoices: "Fat = Warm" };
+    const md = markdownOf(s);
+    expect(md).toMatch(/- \[ \] \*\*C1\*\* \*\*HEM name: Trigger Level\*\*\n  - HEM names for the choices: Fat = Warm\.\n  - In the original: \*\*Threshold\*\*/);
+    expect(md).toContain("**C2** **HEM name: ask Steven**");
+    expect(md).toContain("Ideas to show Steven: Made Up Name. Nobody has checked");
+    expect(md).toContain("Don't copy the original's preset names or settings.");
+  });
   const md = markdownOf(sheet());
   it("has every control on its own, even two with the same name", () => {
     expect(md.match(/^- \[ \] \*\*C\d+\*\*/gm)).toHaveLength(5);
@@ -211,7 +278,7 @@ describe("the build sheet", () => {
     expect(md).not.toContain("*Guess*");
   });
   it("has Steven's rules, the parts he asked for and the tests", () => {
-    for (const w of ["Our own name", "no decompiling", "C++23", "No JUCE", "ASIO", "Knobs start at zero unless", "No fake meters", "## Signal path, in order", "## Modes", "## Meters", "## Latency", "## Sidechain", "## Mono and stereo", "## How to build each part", "Bypass is exact", "Levels match", "No clicks", "No memory grabbed on the audio thread", "## What we can't know from the outside", "ask Steven. Don't make one up", "https://example.net/paper"]) expect(md).toContain(w);
+    for (const w of ["Our own name", "no decompiling", "C++23", "No JUCE", "ASIO", "Knobs start at zero unless", "No fake meters", "## Signal path, in order", "## Modes", "## Meters", "## Latency", "## Sidechain", "## Mono and stereo", "## How to build each part", "Bypass is exact", "Levels match", "No clicks", "No memory grabbed on the audio thread", "## What we can't know from the outside", "ask Steven. Don't pick one yourself", "https://example.net/paper"]) expect(md).toContain(w);
   });
 });
 

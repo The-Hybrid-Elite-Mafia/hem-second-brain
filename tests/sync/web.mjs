@@ -29,6 +29,16 @@ export const MANUAL = [
   ["Squish 7 signal flow", "The input goes to the detector, then the gain cell, then Mix.", "Squish 7 adds 64 samples of latency at 48 kHz.", "The hidden Fur switch adds second harmonic color."],
 ];
 
+/** An online manual with a page for each module. Its links have no quote marks, like some real ones. */
+const wrap = (title, body) => `<!doctype html><html><head><title>${title}</title></head><body><nav>${["gate", "echo", "global"].map((p) => `<a href=/docs/suite3/${p}/>${p}</a>`).join(" ")}</nav><main><h1>${title}</h1>${body}</main></body></html>`;
+const talk = "<p>This made-up page explains Suite 3 by Example Audio in many made-up words, so it is long enough to count.</p>".repeat(4);
+export const SUITE = {
+  "/docs/suite3/": wrap("Suite 3 user manual", talk),
+  "/docs/suite3/gate/": wrap("Gate", `${talk}<h2>Floor</h2><p>Sets how far quiet parts are turned down.</p><p>Range: -80 dB to 0 dB.</p><p>Default: -20 dB.</p><h2>Hold</h2><p>Keeps the gate open for a moment.</p><p>Range: 0 ms to 500 ms. Default: 50 ms.</p>`),
+  "/docs/suite3/echo/": wrap("Echo", `${talk}<h2>Time</h2><p>Sets the time between the repeats.</p>`),
+  "/docs/suite3/global/": wrap("Global controls", `${talk}<p>Output: the level coming out, from -60 dB to 10 dB (default 0 dB).</p>`),
+};
+
 const read = (req) => new Promise((ok) => {
   let s = "";
   req.on("data", (d) => (s += d)).on("end", () => ok(s));
@@ -63,8 +73,25 @@ export async function startWeb(port) {
   const answer = (q, sys) => {
     if (/He typed this plugin name/.test(q)) {
       if (/"Twins"/.test(q)) return { answer: "several", name: "", maker: "", product: null, makerPages: [], manuals: [], options: [{ name: "Squish 7", maker: "Example Audio", what: "a compressor" }, { name: "Squish", maker: "Other Example", what: "an older one" }] };
+      if (/"Suite 3/.test(q)) return { answer: "one", name: "Suite 3", module: /"Suite 3 Gate/.test(q) ? "Gate" : "", maker: "Example Audio", product: 1, makerPages: [1], manuals: [2], options: [] };
       if (/"Nosuch/.test(q)) return { answer: "none", name: "", maker: "", product: null, makerPages: [], manuals: [], options: [] };
       return { answer: "one", name: "Squish 7", maker: "Example Audio", product: 1, makerPages: [1, 2], manuals: [], options: [] };
+    }
+    if (/start of every page in the manual/.test(q)) {
+      const at = (t) => Number(new RegExp(`^P(\\d+) \\| ${t} \\|`, "m").exec(q)?.[1] ?? -1);
+      return at("Gate") < 0 ? { bundle: false, modules: [], shared: [] } : { bundle: true, modules: [{ name: "Gate", what: "Turns quiet parts down", pages: [at("Gate")] }, { name: "Echo", what: "Adds repeats", pages: [at("Echo")] }, { name: "Invented", what: "Not there", pages: [at("Echo"), 99] }], shared: [at("Global controls")] };
+    }
+    if (/List every control and every readout of the "Gate" module/.test(q))
+      return { controls: [control("Floor", "knob", "Sets how far quiet parts are turned down.", "-80 dB to 0 dB", "", ["Sets how far quiet parts are turned down. Range: -80 dB to 0 dB."]), control("Output", "slider", "The level coming out.", "-60 dB to 10 dB", "0 dB", ["Output: the level coming out, from -60 dB to 10 dB (default 0 dB)."], { section: "Shared" })] };
+    if (/List every control and every readout of the "Echo" module/.test(q)) return { controls: [control("Time", "knob", "Sets the time between the repeats.", "", "", ["Sets the time between the repeats."]), control("Output", "slider", "The level coming out.", "", "", ["Output: the level coming out"], { section: "Shared" })] };
+    if (/NOT on the list/.test(q) && /the "Gate" module/.test(q)) return { controls: [control("Hold", "knob", "Keeps the gate open for a moment.", "0 ms to 500 ms", "50 ms", ["Keeps the gate open for a moment. Range: 0 ms to 500 ms. Default: 50 ms."]), control("Floor", "knob", "changed", "-90 dB to 0 dB", "-20 dB", ["Range: -80 dB to 0 dB. Default: -20 dB."])] };
+    if (/NOT on the list/.test(q) && /the "Echo" module/.test(q)) return { controls: [] };
+    if (/collect everything these pages say about the "/.test(q)) return { facts: [], fields: [], videos: [] };
+    if (/would find the answer/.test(q)) return { queries: ["squish 7 latency"] };
+    if (/His question:/.test(q)) {
+      const n = Number(/<page number="(\d+)"[^>]*address="[^"]*forum/.exec(q)?.[1]);
+      const rig = Number(/<page number="(\d+)" kind="note" title="My Rig"/.exec(q)?.[1]);
+      return { makerPages: [], missing: [], points: [{ text: "About 70 samples at 48 kHz.", step: false, source: n, quote: "I measured Squish 7 and got 70 samples at 48 kHz.", basis: "measured" }, ...(rig ? [{ text: "Your DAW is on your rig note.", step: false, source: rig, quote: /\]?\n([^\n]{12,60})/.exec(q.split('title="My Rig"')[1])[1], basis: "stated" }] : []), { text: "It takes 500 samples.", step: false, source: n, quote: "I measured Squish 7 and got 70 samples at 48 kHz.", basis: "stated" }] };
     }
     if (/List every control/.test(q))
       return { controls: [
@@ -102,13 +129,14 @@ export async function startWeb(port) {
       const fix = (title, quote, who) => ({ title, steps: ["Open the audio settings.", "Change it."], why: "It gives the computer more time.", risk: "safe", backup: "", proofs: [{ source: n, quote, who }] });
       return { makerPages: [], causes: [], missing: [], fixes: [fix("Try a cable", "maybe try a new cable", "worked"), fix("Raise the buffer", "Setting the buffer to 256 fixed the crackle for me.", "worked"), fix("Invented", "Reinstalling Windows fixed it for thousands", "worked")] };
     }
-    if (/Split the audio engine/.test(q)) return { parts: [{ name: "Level detector", controls: [0, 1], query: "feed-forward compressor smoothed level decibels method" }, { name: "Metering", controls: [2], query: "gain reduction meter method" }] };
+    if (/Split the audio engine/.test(q)) return { parts: [{ name: "Level detector", controls: [0, 1], query: "feed-forward compressor smoothed level decibels method" }, { name: "Metering", controls: [2], query: "gain reduction meter method" }], names: ["Squish Junior", "Made Up Name"] };
     if (/The parts to build/.test(q)) return { parts: [{ name: "Level detector", controls: [0, 1, 77], method: "Feed-forward compression", steps: ["Compute the level in decibels."], proofs: [{ source: 1, quote: "A feed-forward compressor computes gain from a smoothed level in decibels." }] }, { name: "Metering", controls: [2], method: "Peak hold", steps: ["Read the gain."], proofs: [] }], path: [{ text: "Input to detector", fact: 0 }, { text: "Meter reads the gain cell", fact: null }], assumed: [{ what: "Attack time", value: "10 ms", why: "Not published", check: "Play a burst and look" }], unknown: [{ what: "The exact knee", check: "Compare by ear on drums" }] };
+    if (/need a new HEM name/.test(q)) return { names: [{ control: 0, hemName: w.stubborn ? "Threshold" : "Trigger Level" }] };
     if (/Plan these controls/.test(q)) {
       const all = [...q.split("none joined:")[1].split("\n")[0].matchAll(/C(\d+)/g)].map((m) => Number(m[1]));
       // The first time it "forgets" the last one.
       const give = all.length > 1 && !w.skipControl ? all.slice(0, -1) : w.skipControl ? all.filter((n) => n !== 0) : all;
-      return { plans: give.map((n) => ({ control: n, hemStart: n === 1 ? "2:1" : "0 dB", startWhy: n === 1 ? "A ratio needs a value." : "", build: `Build of C${n}`, test: `Test of C${n}` })) };
+      return { plans: give.map((n) => ({ control: n, hemName: ["Threshold", "Pressure"][n] ?? `Own name ${n}`, hemChoices: "", hemStart: n === 1 ? "2:1" : "0 dB", startWhy: n === 1 ? "A ratio needs a value." : "", build: w.brand ? `Works like Example Audio Squish 7 for C${n}` : `Build of C${n}`, test: `Test of C${n}` })) };
     }
     throw new Error(`stand-in Claude has no answer for: ${q.slice(-300)} ${sys.slice(0, 50)}`);
   };
@@ -140,10 +168,11 @@ export async function startWeb(port) {
       (url.pathname === "/search" ? w.searches : w.extracts).push({ key: req.headers.authorization, ...b });
       const fail = w.tavilyFails.shift();
       if (fail) return json(fail, { detail: { error: "no" } });
-      if (url.pathname === "/search") return json(200, { results: w.noPages ? [] : /feed-forward|meter method/.test(b.query) ? [{ title: "Made-up compressor paper", url: `${base}/methods`, content: "" }] : /youtube/.test(String(b.include_domains)) ? [{ title: "Squish 7 walkthrough", url: "https://www.youtube.com/watch?v=madeup", content: "Squish 7 video" }] : found() });
+      if (url.pathname === "/search") return json(200, { results: w.noPages ? [] : /feed-forward|meter method/.test(b.query) ? [{ title: "Made-up compressor paper", url: `${base}/methods`, content: "" }] : /youtube/.test(String(b.include_domains)) ? [{ title: "Squish 7 walkthrough", url: "https://www.youtube.com/watch?v=madeup", content: "Squish 7 video" }] : /Suite 3/.test(b.query) ? [{ title: "Suite 3 by Example Audio", url: `${maker}/suite-3`, content: "Suite 3 is a bundle by Example Audio." }, { title: "Suite 3 user manual", url: `${maker}/docs/suite3/echo/`, content: "Suite 3 manual" }] : found() });
       return json(200, { results: b.urls.filter((u) => texts[u]).map((u) => ({ url: u, raw_content: texts[u] })), failed_results: [] });
     }
     if (url.pathname === "/squish-7") return res.writeHead(200, { "content-type": "text/html" }).end('<a href="/files/license.pdf">License agreement</a> <a href="/files/squish-7-manual.pdf">Squish 7 user manual</a>');
+    if (SUITE[url.pathname] && !(w.deadPage && url.pathname.includes("global"))) return res.writeHead(200, { "content-type": "text/html" }).end(SUITE[url.pathname]);
     if (url.pathname.endsWith("manual.pdf") && !w.noManual) return res.writeHead(200, { "content-type": "application/pdf" }).end(pdf(MANUAL));
     res.writeHead(404).end();
   });

@@ -3,15 +3,30 @@ import { Trouble } from "./trouble";
 import { findQuote, kindOf, markFor, neverMaker, numbersFit, siteOf, type Source } from "./proof";
 import { arr, clean, int, obj, oneOf, pages, RULES, type Steps, str, type Work } from "./work";
 
-interface Data {
-  queries: string[];
-}
-type W = Work<Data>;
+type W = Work<object>;
 
 const PAGE_MAX = 14_000;
 /** The words someone uses when it really worked for them. */
 const WORKED = /\b(fix(?:ed|es)?|solv(?:ed|es)|resolved|work(?:ed|s|ing)|did the trick|gone|no (?:more|longer)|stopped|helped|cured|sorted|that was it)\b/i;
 const DIDNT = /\b(did(?:n['’]t| not)|does(?:n['’]t| not)|has(?:n['’]t| not)|never|nothing|not|won['’]t|isn['’]t)\s+(?:\w+\s+){0,2}(?:fix|solv|resolv|work|help)/i;
+
+/** Makes searches from what he typed, and reads the best pages. His rig and notes never go into a search. */
+export async function gather({ ask, claude, web, sources }: W, system: string, question: (typed: string) => string) {
+  const r = await claude.ask<{ queries: string[] }>({ system, question: question(JSON.stringify(ask.text)), schema: obj({ queries: arr(str) }), maxOut: 2000, effort: "low" });
+  let queries = r.queries.map((q) => clean(q, 200)).filter(Boolean).slice(0, 3);
+  if (!queries.length) queries = [clean(ask.text, 200)];
+  const lists = await Promise.all(queries.map((q) => web.search(q, { max: 8 })));
+  const urls: string[] = [];
+  for (let i = 0; i < 8; i++) for (const l of lists) if (l[i] && !urls.includes(l[i]!.url) && urls.length < 12) urls.push(l[i]!.url);
+  const all = lists.flat();
+  const texts = await web.read(urls.filter((u) => kindOf(u, new Set()) !== "video"));
+  urls.forEach((url, i) => {
+    const hit = all.find((f) => f.url === url)!;
+    const text = texts.get(url) ?? hit.content;
+    if (text) sources.push({ n: i + 1, title: hit.title, url, kind: kindOf(url, new Set()), parts: [{ url, text: text.slice(0, PAGE_MAX) }] });
+  });
+  if (!sources.length) throw new Trouble("not-found", "The web search found no pages about this. Try other words, such as the exact error text.", 404);
+}
 
 interface RawFix {
   title: string;
@@ -25,28 +40,8 @@ interface RawFix {
 export const problemSteps: Steps = {
   search: {
     says: "Searching the web",
-    async run({ ask, data, claude, web, sources }: W) {
-      // Only what he typed goes into a web search. His rig and notes never do.
-      const r = await claude.ask<{ queries: string[] }>({
-        system: "You turn a music producer's studio problem into web searches. Use the names and exact error words he gives. Don't add names he didn't type. Leave out anything personal, such as people's names, song names or folders.",
-        question: `The problem: ${JSON.stringify(ask.text)}\nGive 3 different short searches that would find people who had the same problem and what fixed it. One should look for the maker's own help page.`,
-        schema: obj({ queries: arr(str) }),
-        maxOut: 2000,
-        effort: "low",
-      });
-      data.queries = r.queries.map((q) => clean(q, 200)).filter(Boolean).slice(0, 3);
-      if (!data.queries.length) data.queries = [clean(ask.text, 200)];
-      const lists = await Promise.all(data.queries.map((q) => web.search(q, { max: 8 })));
-      const urls: string[] = [];
-      for (let i = 0; i < 8; i++) for (const l of lists) if (l[i] && !urls.includes(l[i]!.url) && urls.length < 12) urls.push(l[i]!.url);
-      const all = lists.flat();
-      const texts = await web.read(urls.filter((u) => kindOf(u, new Set()) !== "video"));
-      urls.forEach((url, i) => {
-        const hit = all.find((f) => f.url === url)!;
-        const text = texts.get(url) ?? hit.content;
-        if (text) sources.push({ n: i + 1, title: hit.title, url, kind: kindOf(url, new Set()), parts: [{ url, text: text.slice(0, PAGE_MAX) }] });
-      });
-      if (!sources.length) throw new Trouble("not-found", "The web search found no pages about this. Try other words, such as the exact error text.", 404);
+    async run(w: W) {
+      await gather(w, "You turn a music producer's studio problem into web searches. Use the names and exact error words he gives. Don't add names he didn't type. Leave out anything personal, such as people's names, song names or folders.", (t) => `The problem: ${t}\nGive 3 different short searches that would find people who had the same problem and what fixed it. One should look for the maker's own help page.`);
       return { step: "answer" };
     },
   },

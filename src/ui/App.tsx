@@ -324,9 +324,13 @@ export function App() {
       if (now.current.route === jobRoute(j.id)) return;
       ui.say(j.state === "done" ? `Ready: ${j.text}` : j.state === "pick" ? `Which ${j.text} do you mean?` : `Research stopped: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
     };
-    research.onList = (jobs) => void keepClones(ui, jobs);
-    // A clone that got finished while the app was closed is put away now.
-    if (navigator.onLine) void api.status().then((s) => (s.loggedIn && s.research ? research.look(s) : undefined), () => undefined);
+    let known = false;
+    research.onList = (jobs) => {
+      if (!known) void storage.setSetting("research", (known = true));
+      void keepClones(ui, jobs);
+    };
+    // A clone that got finished while the app was closed is put away now. Only on a device that has used research.
+    void storage.getSetting<boolean>("research").then((used) => (used ? api.status().then((s) => (s.loggedIn && s.research ? research.look(s) : undefined)) : undefined)).catch(() => undefined);
     return onReturn(() => {
       void sync.now();
       if (research.view.jobs.length) void research.look();

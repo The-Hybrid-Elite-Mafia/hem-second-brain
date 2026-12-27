@@ -55,6 +55,7 @@ export async function startWeb(port) {
     noPages: false,
     noFix: false,
     skipControl: false,
+    messy: false,
     stop: () => server.close(),
     base,
   };
@@ -129,14 +130,24 @@ export async function startWeb(port) {
       const fix = (title, quote, who) => ({ title, steps: ["Open the audio settings.", "Change it."], why: "It gives the computer more time.", risk: "safe", backup: "", proofs: [{ source: n, quote, who }] });
       return { makerPages: [], causes: [], missing: [], fixes: [fix("Try a cable", "maybe try a new cable", "worked"), fix("Raise the buffer", "Setting the buffer to 256 fixed the crackle for me.", "worked"), fix("Invented", "Reinstalling Windows fixed it for thousands", "worked")] };
     }
-    if (/Split the audio engine/.test(q)) return { parts: [{ name: "Level detector", controls: [0, 1], query: "feed-forward compressor smoothed level decibels method" }, { name: "Metering", controls: [2], query: "gain reduction meter method" }], names: ["Squish Junior", "Made Up Name"] };
-    if (/The parts to build/.test(q)) return { parts: [{ name: "Level detector", controls: [0, 1, 77], method: "Feed-forward compression", steps: ["Compute the level in decibels.", "Use a 10 ms attack.", "Load the presets."], proofs: [{ source: 1, quote: "A feed-forward compressor computes gain from a smoothed level in decibels." }] }, { name: "Metering", controls: [2], method: "Peak hold", steps: ["Read the gain."], proofs: [] }], path: [{ text: "Input to detector", fact: 0 }, { text: "Meter reads the gain cell", fact: null }], testing: [{ what: "The knee", check: "Play a burst and look" }, { what: "Which presets to add", check: "none" }], unknown: [{ what: "The exact knee", check: "Compare by ear on drums" }] };
-    if (/need a new HEM name/.test(q)) return { names: [{ control: 0, hemName: w.stubborn ? "Threshold" : "Trigger Level" }] };
+    const listed = () => [...(/<settled>([\s\S]*?)<\/settled>/.exec(q)?.[1] ?? "").matchAll(/^C(\d+) \|/gm)].map((m) => Number(m[1]));
+    if (/Split the audio engine/.test(q)) {
+      const all = [...q.split("none left out:")[1].split("\n")[0].matchAll(/C(\d+)/g)].map((m) => Number(m[1]));
+      return { parts: [{ name: "Level detector", controls: [1, 2], query: "feed-forward compressor smoothed level decibels method" }, { name: "Metering", controls: [3], query: "gain reduction meter method" }], names: ["Squish Junior", "Made Up Name"], controls: all.map((n) => ({ control: n, hemName: ["Threshold", "Pressure"][n - 1] ?? `Own name ${n}`, hemChoices: "", range: "", start: n === 2 ? "2:1" : "-5 dB" })) };
+    }
+    if (/need a new HEM name/.test(q)) return { names: [{ control: 1, hemName: w.stubborn ? "Threshold" : "Trigger Level" }] };
+    // This draft has mistakes in it on purpose: a control in two places and a second name.
+    if (/The parts to build/.test(q)) return { parts: [{ name: "Level detector", controls: [1, 2, 78], method: "Feed-forward compression", steps: ["Compute the level in decibels.", "Use a 10 ms attack.", "Load the presets.", "Own label: 'Bite'."], proofs: [{ source: 1, quote: "A feed-forward compressor computes gain from a smoothed level in decibels." }] }, { name: "Metering", controls: [3], method: "Peak hold", steps: ["Read the gain."], proofs: [] }], path: [{ text: "Input to detector", fact: 0, controls: listed() }, { text: "Meter reads the gain cell", fact: null, controls: [2] }], testing: [{ what: "The knee", check: "Play a burst and look" }, { what: "Which presets to add", check: "none" }], unknown: [{ what: "The exact knee", check: "Compare by ear on drums" }] };
     if (/Plan these controls/.test(q)) {
       const all = [...q.split("none joined:")[1].split("\n")[0].matchAll(/C(\d+)/g)].map((m) => Number(m[1]));
       // The first time it "forgets" the last one.
-      const give = all.length > 1 && !w.skipControl ? all.slice(0, -1) : w.skipControl ? all.filter((n) => n !== 0) : all;
-      return { plans: give.map((n) => ({ control: n, hemName: ["Threshold", "Pressure"][n] ?? `Own name ${n}`, hemChoices: "", range: "", start: n === 1 ? "2:1" : "-5 dB", build: w.brand ? `Works like Example Audio Squish 7 for C${n}` : `Build of C${n}`, test: `Test of C${n}` })) };
+      const give = all.length > 1 && !w.skipControl ? all.slice(0, -1) : w.skipControl ? all.filter((n) => n !== 1) : all;
+      return { plans: give.map((n) => ({ control: n, build: w.brand ? `Works like Example Audio Squish 7 for C${n}` : `Build of C${n}`, test: `Test of C${n}` })) };
+    }
+    if (/This is a finished build sheet/.test(q)) {
+      if (w.messy) return { fixes: [], places: [], unsettled: ["Two dry signals."] };
+      const said = q.split("The app already found these:")[1] ?? "";
+      return { fixes: [...(/"Bite"/.test(said) ? [{ where: "step", number: 1, step: 3, text: "C1 sets the level." }] : []), { where: "build", number: 99, step: 0, text: "Not a control" }], places: /more than one place/.test(said) ? [{ control: 2, step: 1 }] : [], unsettled: [] };
     }
     throw new Error(`stand-in Claude has no answer for: ${q.slice(-300)} ${sys.slice(0, 50)}`);
   };

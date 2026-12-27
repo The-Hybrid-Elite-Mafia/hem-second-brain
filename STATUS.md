@@ -28,7 +28,11 @@
 - Every control on a build sheet gets a HEM name. The server refuses the original's word, and takes the other company's names out of the plans
 - A build sheet builds the plugin the way it comes from its maker: same controls, ranges and starts, no presets. What the manual doesn't give is neutral and marked "our choice"
 - Numbers nobody published are never filled in. The server takes made-up ones out of the plan, and the sheet lists them as "set by testing"
-- Controls that only work inside a bigger plugin's chain are left off a module's sheet, with the reason
+- Numbers the manual gives always stay, however they are spelled
+- Controls on a bigger plugin's overview page or in its chain are left off a module's sheet, with the reason
+- Names, ranges and starts are settled first, and every later step has to use them. The plans call a control by its number, and the app puts its one name in
+- Before a sheet is shown it is checked for contradictions: one name, one range, one start and one place in the signal path for each control. What can't be settled is at the top of the sheet as NOT READY TO BUILD. The app runs the same check on older sheets when they are opened
+- Prices and licences stay off build sheets. A sidechain is only there when the research found one
 - The thin report warning only comes up when a main control has no range. Shared controls such as Mix and Pan get the usual range
 - A build sheet's control list is copied from the report by the app, not written by the AI, so none can go missing
 - A note and a template can have the same name. Links go to the note
@@ -53,7 +57,7 @@
 - Real manuals from FabFilter, Waves and Universal Audio are read page by page
 
 ## Not tested
-- A build sheet with the real Claude. Steven checked one real module report against its manual, and its main controls matched
+- The 0.7.0 build sheet steps with the real Claude. The check was run on the first real sheet, and found the mistakes Steven found in it
 - How right a report is: three real plugins, every control checked against the manual, still to do
 - Whether a big manual fits in Cloudflare's free computing time. If it doesn't, the search service reads it instead
 - The graph's speed on the real phone

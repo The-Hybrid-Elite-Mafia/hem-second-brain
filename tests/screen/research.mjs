@@ -91,6 +91,8 @@ try {
   assert.equal(sheet.match(/^- \[ \] \*\*C\d+\*\*/gm).length, 4);
   assert.match(sheet, /## ASSUMED: every guess in one list/);
   assert.match(sheet, /No presets\./);
+  assert.doesNotMatch(sheet, /NOT READY TO BUILD/);
+  assert.match(sheet, /Place: step 1 of the signal path/);
   assert.match(sheet, /## SET BY TESTING/);
   await btn(p, "Save with the plugin note").tap();
   await p.waitForFunction(() => decodeURIComponent(location.hash).endsWith("Squish 7 - HEM build sheet.md"));

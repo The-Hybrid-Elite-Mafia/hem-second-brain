@@ -114,11 +114,13 @@ export interface SheetReport extends Finished {
   /** One for every control, in the same order. */
   plans: ControlPlan[];
   /** `fact` is a place in the plugin report's facts. Without one, the step is a guess. */
-  path: { text: string; fact?: number }[];
+  path: { text: string; fact?: number; /** The controls that sit at this step. Each one sits at exactly one. Sheets from before 0.7 don't say. */ controls?: number[] }[];
   parts: BuildPart[];
   /** What nobody publishes. It gets no number, only a way to find one. */
   testing?: { what: string; check: string }[];
   unknown: { what: string; check: string }[];
+  /** Contradictions the last check found and couldn't settle. */
+  unsettled?: string[];
 }
 /** The answer to an everyday question. The first point is the short answer. */
 export interface AnswerReport extends Finished {

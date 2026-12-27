@@ -1,5 +1,6 @@
 // Turns a finished piece of research into the text of a note. What's on screen, what's saved and what's copied are the same words.
-import { gapsIn, gapWords, isMeter, leftOff, missingOf, type Setting, settingsFor } from "./gaps";
+import { builtOf, checkSheet, hasSidechain, namer } from "./check";
+import { forBuilding, gapsIn, gapWords, idleAt, isMeter, leftOff, missingOf, NOT_FOR_BUILDING, type Setting } from "./gaps";
 import type { AnswerReport, Control, Fact, Mark, PluginReport, ProblemReport, Proof, Report, SheetReport, SourceInfo, Topic } from "./types";
 
 export const MARKS: Record<Mark, string> = { maker: "From the maker", measured: "Measured", guess: "Guess", opinion: "Opinion", mine: "From your notes" };
@@ -149,9 +150,7 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
   const p = r.plugin;
   const notes = new Notes([...p.sources, ...r.sources.map((s) => ({ ...s, n: s.n + 10_000 }))], r.date, o.prefix);
   const method = (x: Proof) => notes.ref({ ...x, source: x.source + 10_000 });
-  // Presets and settings people use are a separate job, so nothing about them goes on the sheet.
-  const fits = (f: Fact) => f.topic !== "settings" && !/\bpresets?\b/i.test(`${f.name} ${f.text}`);
-  const known = (f: Fact) => (f.mark === "maker" || f.mark === "measured") && fits(f);
+  const known = (f: Fact) => (f.mark === "maker" || f.mark === "measured") && forBuilding(f);
   const factsOf = (...t: Topic[]) => p.facts.filter((f) => t.includes(f.topic) && known(f));
   const fact = (f: Fact) => `${stop(esc(f.text))} *${MARKS[f.mark]}* ${notes.ref(f.proof)}`;
   const list = (...t: Topic[]) => bullets(factsOf(...t).map(fact)) || "- The research found nothing about this.";
@@ -159,19 +158,34 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
   const assumed: string[] = [];
   const assume = (text: string) => `ASSUMED A${assumed.push(text)}`;
   const off = leftOff(p);
-  const built = p.controls.flatMap((c, i) => (off(c) ? [] : [{ c, i, set: settingsFor(p, c, r.plans[i]) }]));
+  const built = builtOf(r);
+  const named = namer(r);
+  /** Plan text, with every control under its one name. */
+  const say = (t: string) => esc(named(t));
+  const label = (i: number) => `C${i + 1} ${esc(r.plans[i]?.hemName || p.controls[i]!.name)}`;
+  const problems = [...checkSheet(r), ...(r.unsettled ?? [])];
   // Every guess gets its number here first, so the rest of the sheet can point at it.
   const guessedControls = new Map(built.flatMap(({ c, i }) => (c.mark === "guess" ? [[i, assume(`C${i + 1} ${esc(c.name)}: what the report says about it comes from someone else, not the maker. ${notes.ref(c.proof)}`)] as const] : [])));
-  for (const f of p.facts) if (f.mark === "guess" && fits(f)) assume(`${stop(esc(f.text))} Someone says this, but it isn't from the maker and nobody measured it. ${notes.ref(f.proof)}`);
+  for (const f of p.facts) if (f.mark === "guess" && forBuilding(f)) assume(`${stop(esc(f.text))} Someone says this, but it isn't from the maker and nobody measured it. ${notes.ref(f.proof)}`);
   const path = r.path.map((s, i) => {
     const f = s.fact === undefined ? undefined : p.facts[s.fact];
-    return `${i + 1}. ${stop(esc(s.text))} ${f && known(f) ? `*${MARKS[f.mark]}* ${notes.ref(f.proof)}` : `*${assume(`Signal path step ${i + 1}: ${stop(esc(s.text))}`)}*`}`;
+    return `${i + 1}. ${stop(say(s.text))}${s.controls?.length ? ` Here: ${s.controls.map(label).join(", ")}.` : ""} ${f && known(f) ? `*${MARKS[f.mark]}* ${notes.ref(f.proof)}` : `*${assume(`Signal path step ${i + 1}: ${stop(say(s.text))}`)}*`}`;
   });
   const parts = r.parts.map((x, i) => {
-    const drives = x.controls.map((n) => `C${n + 1} ${esc(p.controls[n]!.name)}`).join(", ");
-    const from = x.proofs.length ? `Published method: ${stop(esc(x.method))} ${x.proofs.map(method).join("")}` : `*${assume(`How to build "${esc(x.name)}": ${stop(esc(x.method))} No published source found.`)}*: ${stop(esc(x.method))}`;
-    return `### ${i + 1}. ${esc(x.name)}\n\n${drives ? `Controls: ${drives}.\n\n` : ""}${from}\n\n${x.steps.map((s, j) => `${j + 1}. ${esc(s)}`).join("\n")}`;
+    const drives = x.controls.filter((n) => !off(p.controls[n]!)).map(label).join(", ");
+    const from = x.proofs.length ? `Published method: ${stop(say(x.method))} ${x.proofs.map(method).join("")}` : `*${assume(`How to build "${esc(x.name)}": ${stop(say(x.method))} No published source found.`)}*: ${stop(say(x.method))}`;
+    return `### ${i + 1}. ${esc(x.name)}\n\n${drives ? `Controls: ${drives}.\n\n` : ""}${from}\n\n${x.steps.map((s, j) => `${j + 1}. ${say(s)}`).join("\n")}`;
   });
+
+  // A guess inside a build line belongs in the list too. A short "That's a guess." takes the sentence before it along.
+  const inline = (at: string, texts: string[]) => {
+    for (const t of texts) {
+      const l = t.split(/(?<=[.:;])\s+/);
+      l.forEach((x, i) => /\b(?:our|a) guess\b/i.test(x) && assume(`${at}: ${stop(say(`${x.length < 60 && i ? `${l[i - 1]} ` : ""}${x}${/:$/.test(x) && l[i + 1] ? ` ${l[i + 1]}` : ""}`))}`));
+    }
+  };
+  r.parts.forEach((x, i) => inline(`Part ${i + 1}, ${esc(x.name)}`, x.steps));
+  for (const { i, plan } of built) if (plan) inline(label(i), [plan.build]);
 
   const show = (name: string, x: Setting | undefined, same: string) =>
     !x ? "" : x.from === "testing" ? ` ${name}: not found. **Set by testing.**` : ` ${name}: ${esc(x.value)}, ${x.from === "ours" ? "**our choice**" : same}.`;
@@ -182,36 +196,38 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
           const plan = r.plans[i]!;
           const none = "not worked out. Do this before building.";
           const own = plan.hemName ? `**HEM name: ${esc(plan.hemName)}**` : "**HEM name: ask Steven**";
-          const ours = isMeter(c) ? " Nothing to set. It reads the real audio." : `${show("Range", set.range, c.mark === "guess" ? "from the ASSUMED list" : "the same as the original")}${show("Starts at", set.start, "where the original starts")}`;
-          return `- [ ] **C${i + 1}** ${own}${plan.hemChoices ? `\n  - HEM names for the choices: ${stop(esc(plan.hemChoices))}` : ""}\n  - In the original: ${controlLine(c, notes.ref, guessedControls.get(i) ?? MARKS[c.mark])}\n  - Ours:${ours}\n  - Build: ${stop(esc(plan.build)) || none}\n  - Test: ${stop(esc(plan.test)) || none}`;
+          const ours = isMeter(c) ? " Nothing to set. It shows the real value." : `${show("Range", set.range, c.mark === "guess" ? "from the ASSUMED list" : "the same as the original")}${show("Starts at", set.start, "where the original starts")}`;
+          const at = r.path.findIndex((x) => x.controls?.includes(i)) + 1;
+          return `- [ ] **C${i + 1}** ${own}${plan.hemChoices ? `\n  - HEM names for the choices: ${stop(esc(plan.hemChoices))}` : ""}\n  - In the original: ${controlLine(c, notes.ref, guessedControls.get(i) ?? MARKS[c.mark])}\n  - Ours:${ours}${at ? `\n  - Place: step ${at} of the signal path.` : ""}\n  - Build: ${stop(say(plan.build)) || none}\n  - Test: ${stop(say(plan.test)) || none}`;
         })
         .join("\n")}`,
   );
-  const meters = built.flatMap(({ c, i }) => (isMeter(c) ? [`C${i + 1} ${esc(c.name)}: ${stop(esc(c.what) || "what it shows was not found")}`] : []));
+  const meters = built.flatMap(({ c, i }) => (isMeter(c) ? [`${label(i)}: ${stop(esc(c.what) || "what it shows was not found")}`] : []));
   const skipped = p.controls.flatMap((c, i) => (off(c) ? [`C${i + 1} ${esc(c.name)}: ${off(c)}`] : []));
-  const choices = built.flatMap(({ c, i, set }) => {
+  const choices = built.flatMap(({ i, set }) => {
     const mine = [set.range?.from === "ours" && `range ${esc(set.range.value)}`, set.start?.from === "ours" && `starts at ${esc(set.start.value)}`].filter(Boolean);
-    return mine.length ? [`C${i + 1} ${esc(c.name)}: ${mine.join(", ")}. The manual doesn't say.`] : [];
+    return mine.length ? [`${label(i)}: ${mine.join(", ")}. The manual doesn't say.`] : [];
   });
-  const unset = built.flatMap(({ c, i, set }) => {
+  const unset = built.flatMap(({ i, set }) => {
     const no = [set.range?.from === "testing" && "range", set.start?.from === "testing" && "start setting"].filter(Boolean);
-    return no.length ? [`C${i + 1} ${esc(c.name)}: its ${no.join(" and ")}. The research couldn't find ${no.length > 1 ? "them" : "it"}. Read it off the original if Steven has it or its free trial. If not, find it by ear with Steven.`] : [];
+    return no.length ? [`${label(i)}: its ${no.join(" and ")}. The research couldn't find ${no.length > 1 ? "them" : "it"}. Read it off the original if Steven has it or its free trial. If not, find it by ear with Steven.`] : [];
   });
+  const covered = (re: RegExp) => (r.testing ?? []).some((x) => re.test(x.what));
   const silent = (t: Topic, field = "") => !factsOf(t).length && !p.fields.some((f) => f.name === field);
   const testing = [
-    ...(silent("latency", "latency_samples") ? ["How much latency the original adds. How to set it: ours only needs to report its own latency correctly. Measure the original's if Steven has it."] : []),
-    ...(silent("channels") ? ["Whether the original treats left and right together or apart. How to set it: play the sound on the left side only and see if the right side moves too."] : []),
-    ...unset, ...(r.testing ?? []).map((x) => `${stop(esc(x.what))} How to set it: ${stop(esc(x.check))}`),
+    ...(silent("latency", "latency_samples") && !covered(/latency|looks? ahead|delay/i) ? ["How much latency the original adds. How to set it: ours only needs to report its own latency correctly. Measure the original's if Steven has it."] : []),
+    ...(silent("channels") && !covered(/left and right|stereo/i) ? ["Whether the original treats left and right together or apart. How to set it: play the sound on the left side only and see if the right side moves too."] : []),
+    ...unset, ...(r.testing ?? []).map((x) => `${stop(say(x.what))} How to set it: ${stop(say(x.check))}`),
   ];
   const total = built.length;
   const g = gapsIn(p);
   return [
-    `Paste this whole sheet into Claude Code. ${about(r)}\n\nIt is made from research on ${esc(p.title)}${p.maker ? ` by ${esc(p.maker)}` : ""}, which is only the thing we learn from. The name of the HEM version: **ask Steven. Don't pick one yourself.**${r.names?.length ? ` Ideas to show Steven: ${r.names.map(esc).join(", ")}. Nobody has checked if these names are taken.` : ""}\n\n${g.thin ? `**WARNING: this sheet has a big gap.** ${esc(gapWords(g))} See \"Set by testing\" before building.\n\n` : ""}`,
+    `Paste this whole sheet into Claude Code. ${about(r)}\n\nIt is made from research on ${esc(p.title)}${p.maker ? ` by ${esc(p.maker)}` : ""}, which is only the thing we learn from. The name of the HEM version: **ask Steven. Don't pick one yourself.**${r.names?.length ? ` Ideas to show Steven: ${r.names.map(esc).join(", ")}. Nobody has checked if these names are taken.` : ""}\n\n${problems.length ? `**NOT READY TO BUILD. This sheet disagrees with itself.** Fix these first:\n\n${bullets(problems.map(say))}\n\n` : ""}${g.thin ? `**WARNING: this sheet has a big gap.** ${esc(gapWords(g))} See \"Set by testing\" before building.\n\n` : ""}`,
     section(
       "Rules",
       bullets([
         `Our own names, our own layout and look, our own code. Never use the names, logo, artwork, layout, presets or code of ${esc(p.maker || "the other company")}, not in the plugin, the code, the parameter list, the file names or the repo.`,
-        "Every control below has a HEM name. Use that one on the screen and in the code. The original's word is only there so the research can be looked up.",
+        "Every control below has one HEM name. Use that one everywhere, on the screen and in the code. The original's word is only there so the research can be looked up.",
         "The look is HEM's own. Don't copy the original's layout, colors, graphics or screen shapes, and don't work from pictures of it. Show Steven the layout before you finish it.",
         "Same job, same controls, same behavior as the original, as if it was downloaded from the maker. Only the name, the look and the code are ours, and the code is written from scratch.",
         "No presets. Not theirs, not ours, no preset menu, no preset files and no suggested settings. Steven does that later as a separate job.",
@@ -220,6 +236,8 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
         "C++23 on the HEM Hybrid Core. No JUCE. Read the Hybrid Core first and use what's there.",
         "Build a VST3 and a standalone. The standalone uses ASIO.",
         "Every control has the same range as the original, and starts where the original starts. Where the manual doesn't say, it starts at neutral and is marked **our choice**.",
+        "It's a plugin by itself. No rack, no chain of modules and no overview page. It's on when it opens: bypass starts off, and any mix starts at 100%, which is fully processed.",
+        "Each control has one range, one start and one place in the signal path. If two lines ever seem to disagree, stop and ask Steven.",
         "Every control does its real job. No dead knobs, no fake meters, no placeholders.",
         `Build all ${total} controls below. Don't drop any and don't combine any. Tick each one only after its test passes.`,
         "Anything marked ASSUMED is a guess. Test it, and tell Steven which ones changed.",
@@ -230,13 +248,13 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
     section("Not on this plugin, and why", bullets(skipped)),
     section("Signal path, in order", path.join("\n")),
     section("Modes", list("modes")),
-    section("Meters", bullets([...meters, "Every meter reads the real audio. Feed a tone of known level and check the number."])),
+    section("Meters", bullets([...meters, "Any colors named here are the original's. Use HEM's own.", "Every meter reads the real audio, and every readout of a setting shows what the engine really uses. Feed a tone of known level and check the number."])),
     section("Latency", `${list("latency")}\n- Report the real latency of the HEM version to the DAW, and measure it: send one click through and count the samples.`),
-    section("Sidechain", list("sidechain")),
+    section("Sidechain", hasSidechain(p) ? list("sidechain") : "- No sidechain input. The research found no sign of one, so don't build one."),
     section("Mono and stereo", `${list("channels")}\n- The HEM version has to work in mono and in stereo. The same sound on left and right must come out the same on both.`),
     section("How the original works inside, as far as published", list("inside", "hardware")),
     section("How to build each part", parts.join("\n\n")),
-    section("Facts from the maker", bullets(p.facts.filter((f) => f.mark === "maker" && ["what", "formats", "version"].includes(f.topic)).map(fact)) || "- The rest of the maker's facts are marked in the lists above."),
+    section("Facts from the maker", bullets(p.facts.filter((f) => f.mark === "maker" && f.topic === "what" && forBuilding(f)).map(fact)) || "- The rest of the maker's facts are marked in the lists above."),
     section(
       "Remembering the knobs with the song",
       bullets([
@@ -253,12 +271,14 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
       "Tests that prove it works",
       [
         `Every knob does its job: run the test under each of the ${total} controls, at the lowest, middle and highest setting. Show the numbers.`,
+        "A fresh copy works: open it, touch nothing, and check that bypass is off and the processing runs. Then move one main control and check that the sound changes, with nothing else touched.",
+        ...built.flatMap(({ c, i }) => (idleAt(c) ? [`${label(i)} does exactly nothing at ${esc(idleAt(c)!)}, like the manual says: set only this one there, let it settle, play loud and bright sounds, and check that what it controls is untouched, sample for sample.`] : [])),
         "Bypass is exact: with bypass on, the output matches the input bit for bit, lined up for latency.",
         "Levels match: with every control at the setting that does nothing, the output level is within 0.1 dB of the input. Check it at 44.1, 48, 96 and 192 kHz.",
         "No clicks: move every knob, switch and mode while a steady tone plays, and look for jumps between samples.",
         "No memory grabbed on the audio thread: hook the memory functions, run every control and mode, and count zero calls. No locks and no file access there either.",
         "Reported latency equals measured latency, in every mode.",
-        "Mono, stereo and sidechain each run with real audio.",
+        `${hasSidechain(p) ? "Mono, stereo and sidechain each run" : "Mono and stereo both run"} with real audio.`,
         "Block sizes from 1 to 2048 samples, and odd ones like 37, give the same output.",
         "Silence in gives silence out. No NaN, no endless numbers and no CPU jump on very quiet tails.",
         "Save a song, open it again, and every control is back where it was.",
@@ -278,10 +298,10 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
         `Go through "Set by testing" and move ours until both act the same. Write down the numbers you ended with.`,
         "Print both versions of the vocal. Steven listens blind, without knowing which is which.",
         "Only listen and measure. Never open its files or take it apart.",
-      ].map((t, i) => `${i + 1}. ${t}`).join("\n")}\n\n**If he doesn't:** check ours against what the manual says it does, and tell Steven it was never compared with the original.\n\n${bullets(built.filter(({ c }) => c.mark === "maker" && c.what).map(({ c, i }) => `C${i + 1} ${esc(c.name)}: the manual says it does this: ${stop(esc(c.what))} ${notes.ref(c.proof)}`))}`,
+      ].map((t, i) => `${i + 1}. ${t}`).join("\n")}\n\n**If he doesn't:** check ours against what the manual says it does, and tell Steven it was never compared with the original.\n\n${bullets(built.filter(({ c }) => c.mark === "maker" && c.what).map(({ c, i }) => `${label(i)} (${esc(c.name)} in the original): the manual says it does this: ${stop(esc(c.what))} ${notes.ref(c.proof)}`))}`,
     ),
-    section("What we can't know from the outside", `Test these, and let Steven's ears decide.\n\n${bullets(r.unknown.map((u) => `${stop(esc(u.what))} How to check: ${stop(esc(u.check))}`)) || "- Nothing listed. Use \"Set by testing\"."}`),
-    section("What the research couldn't find", bullets([...missingOf(p), ...r.missing].filter((m) => !/^Settings people really use\.$|\bpresets?\b/i.test(m)).map(esc))),
+    section("What we can't know from the outside", `Test these, and let Steven's ears decide.\n\n${bullets(r.unknown.map((u) => `${stop(say(u.what))} How to check: ${stop(say(u.check))}`)) || "- Nothing listed. Use \"Set by testing\"."}`),
+    section("What the research couldn't find", bullets([...missingOf(p), ...r.missing].filter((m) => !NOT_FOR_BUILDING.test(m)).map(esc))),
     notes.end(),
   ].join("");
 }

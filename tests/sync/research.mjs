@@ -96,17 +96,28 @@ try {
   assert.equal(again.state, "done", again.message);
   const sh = again.report;
   assert.equal(sh.plans.length, 4);
-  assert.ok(sh.plans.every((x, i) => x.build === `Build of C${i}` && x.test));
+  assert.ok(sh.plans.every((x, i) => x.build === `Build of C${i + 1}` && x.test));
   assert.deepEqual(sh.parts[0].controls, [0, 1]);
   assert.equal(sh.parts[0].proofs.length, 1);
   assert.equal(sh.parts[1].proofs.length, 0);
   assert.ok(web.searches.slice(-2).every((x) => !/squish|example audio/i.test(x.query)));
-  assert.deepEqual(sh.parts[0].steps, ["Compute the level in decibels.", "Use a (set by testing) attack."], "a made-up number or a preset got in");
+  assert.deepEqual(sh.parts[0].steps, ["Compute the level in decibels.", "Use a (set by testing) attack.", "C1 sets the level."], "a made-up number or a preset got in");
   assert.deepEqual(sh.testing.map((x) => x.what), ["How fast it grabs the sound, and how fast it lets go.", "The knee"]);
   assert.match(sh.missing.join(), /No range was found for this main control: Ratio/);
   assert.doesNotMatch(miss, /Its plugin formats/);
-  assert.deepEqual(sh.path, [{ text: "Input to detector", fact: 0 }, { text: "Meter reads the gain cell" }]);
+  assert.deepEqual(sh.path, [{ text: "Input to detector", controls: [0, 2, 3, 1], fact: 0 }, { text: "Meter reads the gain cell", controls: [] }]);
   check("a build sheet plans every control, and asks again for one Claude left out");
+
+  const checks = web.claude.map((c) => c.body.messages[0].content.map((x) => x.text).join("")).filter((x) => /This is a finished build sheet/.test(x));
+  assert.equal(checks.length, 1, "a clean sheet was checked twice");
+  assert.match(checks[0], /uses the name "Bite"/);
+  assert.match(checks[0], /sits in more than one place/);
+  assert.deepEqual(sh.unsettled, []);
+  web.messy = true;
+  const mess = (await call.run({ type: "sheet", text: "Squish 7", from: p.id })).report;
+  web.messy = false;
+  assert.deepEqual(mess.unsettled, ["Two dry signals."]);
+  check("contradictions are found and fixed before the sheet is shown, and what can't be fixed is said");
 
   web.skipControl = true;
   const gap = await call.run({ type: "sheet", text: "Squish 7", from: p.id });
@@ -129,14 +140,15 @@ try {
   check("an unclear name asks, and a name that isn't there says so");
 
   assert.deepEqual(sh.names, ["Made Up Name"], "a name with theirs in it got through");
-  assert.deepEqual(sh.plans.map((x) => x.hemName), ["Trigger Level", "Pressure", "Own name 2", "Own name 3"]);
+  assert.deepEqual(sh.plans.map((x) => x.hemName), ["Trigger Level", "Pressure", "Own name 3", "Own name 4"]);
+  assert.equal(sh.plans[1].start, "2:1");
   Object.assign(web, { stubborn: true, brand: true });
   const stub = (await call.run({ type: "sheet", text: "Squish 7", from: p.id })).report;
   Object.assign(web, { stubborn: false, brand: false });
   assert.equal(stub.plans[0].hemName, "");
   assert.match(stub.missing.join(), /Our own name for: Threshold\. Steven has to pick one/);
   assert.ok(!/squish|example audio/i.test(JSON.stringify([stub.plans, stub.path, stub.parts.map((x) => [x.name, x.method, x.steps])])));
-  assert.equal(stub.plans[1].build, "Works like the original for C1");
+  assert.equal(stub.plans[1].build, "Works like the original for C2");
   check("every control gets a HEM name of its own, and none of their names get into the plans");
 
   const b = await call.run({ type: "plugin", text: "Suite 3" });

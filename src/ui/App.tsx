@@ -21,7 +21,8 @@ import { type Mode, type NoteHandle, NoteView, useKeyboardUp } from "./NoteView"
 import { Opening } from "./Opening";
 import { OverlayBox } from "./parts";
 import { BinScreen, exportVault, HomeScreen, SearchScreen, SettingsScreen } from "./screens";
-import { JobScreen, jobRoute, ResearchPanel, ResearchScreen } from "./research";
+import { isPrivate } from "../vault/private";
+import { JobScreen, jobRoute, keepClones, ResearchPanel, ResearchScreen } from "./research";
 import { PcFrame, PhoneFrame } from "./frames";
 import { LeftPanel } from "./LeftPanel";
 
@@ -228,6 +229,8 @@ export function App() {
         { id: "rig", name: "My Rig", run: act.myRig },
         { id: "research", name: "HEM Research", run: () => ui.ask() },
         { id: "researchthis", name: "Research this plugin", run: () => ui.ask({ type: "plugin", text: [vault.entries.get(path)?.fields.maker, titleOf(path)].filter(Boolean).join(" ") }), when: onNote && vault.entries.get(path)?.type === "plugin" },
+        { id: "clone", name: "Clone something", run: () => ui.ask({ type: "clone", text: "" }) },
+        { id: "clonethis", name: "Clone this", run: () => ui.ask({ type: "clone", text: titleOf(path).replace(/ - (?:study|HEM build sheet)(?: \d+)?$/, "") }), when: onNote && (isPrivate(path) || vault.entries.get(path)?.type === "plugin") },
         { id: "fixthis", name: "Find a fix for this", run: () => ui.ask({ type: "problem", text: String(vault.entries.get(path)?.fields.symptom || titleOf(path)) }), when: onNote && vault.entries.get(path)?.type === "problem" },
         { id: "bin", name: "Bin", run: () => ui.go("bin") },
         { id: "settings", name: "Settings", run: () => ui.go("settings") },
@@ -321,6 +324,9 @@ export function App() {
       if (now.current.route === jobRoute(j.id)) return;
       ui.say(j.state === "done" ? `Ready: ${j.text}` : j.state === "pick" ? `Which ${j.text} do you mean?` : `Research stopped: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
     };
+    research.onList = (jobs) => void keepClones(ui, jobs);
+    // A clone that got finished while the app was closed is put away now.
+    if (navigator.onLine) void api.status().then((s) => (s.loggedIn && s.research ? research.look(s) : undefined), () => undefined);
     return onReturn(() => {
       void sync.now();
       if (research.view.jobs.length) void research.look();

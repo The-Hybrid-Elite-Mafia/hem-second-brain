@@ -1,7 +1,7 @@
 // Turns a finished piece of research into the text of a note. What's on screen, what's saved and what's copied are the same words.
 import { builtOf, checkSheet, hasSidechain, namer } from "./check";
 import { forBuilding, gapsIn, gapWords, idleAt, isMeter, leftOff, missingOf, NOT_FOR_BUILDING, type Setting } from "./gaps";
-import type { AnswerReport, Control, Fact, Mark, PluginReport, ProblemReport, Proof, Report, SheetReport, SourceInfo, Topic } from "./types";
+import type { AnswerReport, CloneReport, Control, Fact, Mark, PluginReport, ProblemReport, Proof, Report, SheetReport, SourceInfo, Topic } from "./types";
 
 export const MARKS: Record<Mark, string> = { maker: "From the maker", measured: "Measured", guess: "Guess", opinion: "Opinion", mine: "From your notes" };
 
@@ -145,6 +145,48 @@ export function answerMarkdown(r: AnswerReport, o: { prefix?: string } = {}) {
   ].join("");
 }
 
+/** The same on every sheet: how far to look at other people's work. */
+const STUCK = [
+  "If you get stuck, you may read public open source code to learn the idea. Then close it and write ours from scratch. Copy none of it, not one line. List every project you read, with its license, in the repo.",
+];
+
+/** Building instructions for an app, website or game. */
+export function cloneMarkdown(r: CloneReport, o: { prefix?: string } = {}) {
+  const notes = new Notes(r.sources, r.date, o.prefix);
+  const label = (i: number) => `F${i + 1} ${esc(r.features[i]!.name)}`;
+  const at = (l: number[]) => (l.length ? ` Features: ${l.map(label).join(", ")}.` : "");
+  const areas = new Map<string, number[]>();
+  r.features.forEach((f, i) => (areas.get(f.area) ?? areas.set(f.area, []).get(f.area)!).push(i));
+  const left = r.features.flatMap((_, i) => (r.steps.some((s) => s.features.includes(i)) ? [] : [i]));
+  const theirs = esc(r.maker || "the other company");
+  return [
+    `Paste this whole sheet into Claude Code. ${about(r)}\n\nIt is made from research on the ${r.kind} ${r.product ? link({ title: r.title, url: r.product }) : esc(r.title)}${r.maker ? ` by ${esc(r.maker)}` : ""}, which is only the thing we learn from. The name of the HEM version: **ask Steven. Don't pick one yourself.**${r.names.length ? ` Ideas to show Steven: ${r.names.map(esc).join(", ")}. Nobody has checked if these names are taken.` : ""}\n\n${left.length ? `**NOT READY TO BUILD. These features have no build step yet:** ${left.map(label).join(", ")}. Plan them first.\n\n` : ""}`,
+    section(
+      "Rules",
+      bullets([
+        `Same job, our own version. Our own name, look, wording and code. Never use the names, logo, artwork, texts, sounds or code of ${theirs}, not on the screen, in the code, in the file names or in the repo.`,
+        "It must be clear that it isn't the original. Never copy the original's sign-in or payment pages.",
+        "Never open up or take apart the original, and never get around a login, a payment or copy protection. Use it, read about it and measure it only.",
+        ...STUCK,
+        "Show Steven the look before you finish it.",
+        `Build all ${r.features.length} features below. Don't drop any. Tick each one only after its test passes.`,
+        "Every button does its real job. No placeholders, no made-up data and no fake screens.",
+        "Everything is free to build and to run. If something would cost money, stop and tell Steven why.",
+        r.kind === "website" ? "Steven gets one link that opens the finished site." : "If it runs on Windows, Steven gets one real Setup.exe. Never loose files.",
+        "Anything marked Guess comes from someone who isn't the maker. Check it before you count on it.",
+      ]),
+    ),
+    section(`Every feature (${r.features.length})`, [...areas].map(([a, l]) => `### ${esc(a || "Other")}\n\n${l.map((i) => `- [ ] **${label(i)}**. ${stop(esc(r.features[i]!.what))} *${MARKS[r.features[i]!.mark]}* ${notes.ref(r.features[i]!.proof)}`).join("\n")}`).join("\n\n")),
+    section("Screens", bullets(r.screens.map((s) => `**${esc(s.name)}.** ${stop(esc(s.shows))}${at(s.features)}`))),
+    section("What it has to remember", bullets(r.data.map(esc))),
+    section("Free tools to build it with", `Claude's suggestion, not from the research. Check that each one is still free.\n\n${bullets(r.tools.map((t) => `**${esc(t.part)}:** ${stop(esc(t.use))} ${stop(esc(t.why))}`))}`),
+    section("Build it in this order", `Claude's plan, not from the research.\n\n${r.steps.map((s, i) => `### ${i + 1}. ${esc(s.title)}\n\n- Build: ${stop(esc(s.build))}\n- Test: ${stop(esc(s.test)) || "not worked out. Do this before building."}${s.features.length ? `\n-${at(s.features)}` : ""}`).join("\n\n")}`),
+    section("What we can't know from the outside", bullets(r.unknown.map((u) => `${stop(esc(u.what))} How to check: ${stop(esc(u.check))}`))),
+    section("What the research couldn't find", bullets(r.missing.map(esc))),
+    notes.end(),
+  ].join("");
+}
+
 /** The full set of building instructions. The control list comes from the report itself, so none can go missing. */
 export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
   const p = r.plugin;
@@ -233,6 +275,7 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
         "No presets. Not theirs, not ours, no preset menu, no preset files and no suggested settings. Steven does that later as a separate job.",
         "The plugin still remembers every knob position when a song is saved and opened again. That isn't a preset, and it has to work.",
         "Never take their plugin apart: no decompiling, no opening its files. Listen, measure and read only.",
+        ...STUCK,
         "C++23 on the HEM Hybrid Core. No JUCE. Read the Hybrid Core first and use what's there.",
         "Build a VST3 and a standalone. The standalone uses ASIO.",
         "Every control has the same range as the original, and starts where the original starts. Where the manual doesn't say, it starts at neutral and is marked **our choice**.",
@@ -306,6 +349,6 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
   ].join("");
 }
 
-export const markdownOf = (r: Report, o?: { prefix?: string }) => (r.type === "plugin" ? pluginMarkdown(r, o) : r.type === "problem" ? problemMarkdown(r, o) : r.type === "question" ? answerMarkdown(r, o) : sheetMarkdown(r, o));
+export const markdownOf = (r: Report, o?: { prefix?: string }) => (r.type === "plugin" ? pluginMarkdown(r, o) : r.type === "problem" ? problemMarkdown(r, o) : r.type === "question" ? answerMarkdown(r, o) : r.type === "clone" ? cloneMarkdown(r, o) : sheetMarkdown(r, o));
 /** What the copy button gives. */
-export const copyText = (r: Report) => `# ${r.type === "sheet" ? `HEM build sheet, from research on ${r.plugin.title}` : r.title}\n\n${markdownOf(r)}`;
+export const copyText = (r: Report) => `# ${r.type === "sheet" ? `HEM build sheet, from research on ${r.plugin.title}` : r.type === "clone" ? `HEM build sheet, from research on ${r.title}` : r.title}\n\n${markdownOf(r)}`;

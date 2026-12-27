@@ -48,7 +48,7 @@ const MODES: [Mode, string, typeof Pencil][] = [
 function NoteMenu({ route, mode, setMode }: { route: Route; mode: Mode; setMode: (m: Mode) => void }) {
   const ui = useUI();
   const run = (r: () => void) => () => void ui.close().then(r);
-  const want = isNote(route) ? ["researchthis", "fixthis", "insert", "attach", "property", "versions", "neargraph", "rename", "move", "delete"] : [];
+  const want = isNote(route) ? ["researchthis", "clonethis", "fixthis", "insert", "attach", "property", "versions", "neargraph", "rename", "move", "delete"] : [];
   const rows = ui.commands().filter((c) => [...want, "export", "settings"].includes(c.id) && c.when !== false);
   return (
     <div className="overflow-y-auto p-2">

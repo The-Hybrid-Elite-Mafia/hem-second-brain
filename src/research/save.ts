@@ -4,6 +4,7 @@ import { folderOf, safeName, splitNote, titleOf } from "../vault/note";
 import { looksSecret } from "../vault/scan";
 import { fieldOf } from "../vault/schema";
 import { fillTemplate, placeFor, rigFields, templateFiles, withAutoTag } from "../vault/templates";
+import { isPrivate, PRIVATE } from "../vault/private";
 import type { Vault } from "../vault/vault";
 import { esc, markdownOf, MARKS } from "./markdown";
 import type { AnswerReport, PluginReport, ProblemReport, Report, SheetReport } from "./types";
@@ -107,6 +108,23 @@ export async function saveSheet(vault: Vault, r: SheetReport, now = new Date()):
   return path;
 }
 
+/** The note a clone job was saved as, on whichever device that happened. */
+export const cloneNote = (vault: Vault, job: string): Entry | undefined => vault.notes.find((e) => e.fields.research_id === job);
+
+/** Every part of a clone goes in the private folder, as a note of its own, and nowhere else. */
+export async function saveClone(vault: Vault, r: Report, job: { id: string; from?: string }, now = new Date()): Promise<string> {
+  const had = cloneNote(vault, job.id);
+  if (had) return had.path;
+  const of = r.type === "sheet" ? r.plugin.title : r.title;
+  const study = r.type === "plugin";
+  const title = vault.freeName(`${safeName(of, 90) || "Clone"} - ${study ? "study" : "HEM build sheet"}`);
+  let { head } = splitNote(fillTemplate(template("research", now), title, now, {}));
+  head = putAll(head, { proof: "sourced", ai_access: "never", tags: ["clone", ...(study ? [] : ["build-sheet"])], source_urls: sourceList(r), research_id: job.id });
+  const from = job.from && cloneNote(vault, job.from);
+  const top = study ? "" : `${from ? `Made from [[${from.title}]].\n\n` : ""}**Finished build:** not built yet. The download link goes here.\n\n`;
+  return vault.create(PRIVATE, title, `${head}\n# ${title}\n\n${top}${markdownOf(r)}`);
+}
+
 const SMALL = new Set("the a an and or but with when what why how does did not for from that this then than into onto over under have has had get got its it's are was were will would can can't could should there their they them you your mine about after before every some any all just very also plugin plugins daw help fix problem issue".split(" "));
 const wordsOf = (s: string) => [...new Set(s.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.-]+/gu) ?? [])].filter((w) => w.length > 2 && !SMALL.has(w));
 
@@ -128,9 +146,9 @@ export function relatedNotes(vault: Vault, text: string, most = 4): Entry[] {
     .map((x) => x.e);
 }
 
-/** Exactly what would go to Claude from this device. Notes marked "never" and notes that look like they hold a key stay out completely. */
+/** Exactly what would go to Claude from this device. Notes in the private folder, notes marked "never" and notes that look like they hold a key stay out completely. */
 export function privateParts(vault: Vault, text: string): { rig?: string; notes: { title: string; text: string }[] } {
-  const ok = (e: Entry) => e.fields.ai_access !== "never" && !looksSecret(e.text);
+  const ok = (e: Entry) => !isPrivate(e.path) && e.fields.ai_access !== "never" && !looksSecret(e.text);
   const rig = vault.rig();
   const skip = new Set(["id", "type", "schema", "aliases", "tags", "created", "updated", "proof", "ai_access", "source_urls", "from_thread", "phone"]);
   const facts = rig && ok(rig) ? Object.entries(rig.fields).filter(([k, v]) => !skip.has(k) && !empty(v)).map(([k, v]) => `${k.replaceAll("_", " ")}: ${shown(v)}`) : [];

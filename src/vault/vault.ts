@@ -6,6 +6,7 @@ import { folderOf, isGoodName, join, linkTarget, titleOf } from "./note";
 import { type Graph, type GraphNode, lineAt, type Mention, unlinked } from "./links";
 import { headings, rewriteLinks } from "./scan";
 import { splitNote } from "./note";
+import { isPrivate, PRIVATE } from "./private";
 import { newId } from "./templates";
 
 export interface Store {
@@ -17,7 +18,7 @@ export interface Store {
   setSetting(key: string, value: unknown): Promise<void>;
 }
 
-export const FOLDERS = ["Inbox", "Plugins", "Problems", "Workflows", "DAWs", "Research", "Templates"];
+export const FOLDERS = ["Inbox", "Plugins", "Problems", "Workflows", "DAWs", "Research", "Templates", PRIVATE];
 
 /** A problem Steven can read and fix. Its message is shown as it is. */
 export class Refused extends Error {}
@@ -66,7 +67,8 @@ export class Vault {
     this.assets = new Map(assets.map((a) => [a.path, a]));
     this.entries = new Map(files.map((f) => [f.path, new Entry(f.path, f.text, f.savedAt)]));
     this.bin = bin;
-    if (folders) this.folders = new Set(folders);
+    // The private folder is always there, also on a device from before it came.
+    if (folders) this.folders = new Set([...folders, PRIVATE]);
     this.bump();
   }
 
@@ -214,6 +216,7 @@ export class Vault {
     const path = join(this.sameCase(folder), `${name}.md`);
     const problem = this.nameProblem(name, undefined, /^Templates\//i.test(path));
     if (problem) throw new Refused(problem);
+    if (isPrivate(path)) text = setField(splitNote(text).head, "ai_access", "never") + splitNote(text).body;
     await this.commit({ write: [{ path, text }] }, true);
     return path;
   }
@@ -297,6 +300,7 @@ export class Vault {
   }
 
   planFolderMove(from: string, to: string): MovePlan {
+    if (low(from) === low(PRIVATE)) throw new Refused("This folder keeps its name and place, so the app always knows what's private.");
     if (!to.split("/").every(isGoodName)) throw new Refused("That folder name can't be used.");
     if (low(`${to}/`).startsWith(low(`${from}/`)) && low(to) !== low(from)) throw new Refused("A folder can't go inside itself.");
     if (low(to) !== low(from) && this.allFolders().some((f) => low(f) === low(to))) throw new Refused("There is already a folder with that name.");
@@ -320,6 +324,7 @@ export class Vault {
   }
 
   async removeFolder(folder: string) {
+    if (low(folder) === low(PRIVATE)) throw new Refused("This folder can't be deleted. You can delete the notes in it.");
     const ids = await this.remove([...this.entries.keys()].filter((p) => p.startsWith(`${folder}/`)));
     await this.setFolders([...this.folders].filter((f) => f !== folder && !f.startsWith(`${folder}/`)));
     return ids;

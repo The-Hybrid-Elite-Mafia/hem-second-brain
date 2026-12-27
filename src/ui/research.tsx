@@ -1,10 +1,11 @@
-import { Check, CircleAlert, CircleHelp, Copy, Hammer, LoaderCircle, Plug, RotateCcw, Save, Search, Square, Trash2, Wrench } from "lucide-react";
+import { Check, CircleAlert, CircleHelp, Copy, CopyPlus, Hammer, Lock, LoaderCircle, Plug, RotateCcw, Save, Search, Square, Trash2, Wrench } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Change, changesFor, noteFor, privateParts, relatedNotes, saveAnswer, saveProblem, saveSheet, savePlugin } from "../research/save";
+import { type Change, changesFor, noteFor, cloneNote, privateParts, relatedNotes, saveAnswer, saveClone, saveProblem, saveSheet, savePlugin } from "../research/save";
 import { copyText, markdownOf } from "../research/markdown";
 import { gapsIn, gapWords } from "../research/gaps";
 import { busy, type Research, researchApi } from "../research/store";
-import type { JobView, Report } from "../research/types";
+import { CLONE_KINDS, type JobView, type Report } from "../research/types";
+import { PRIVATE } from "../vault/private";
 import { api } from "../sync/api";
 import { titleOf } from "../vault/note";
 import { label } from "../vault/schema";
@@ -19,7 +20,8 @@ export const useResearch = () => {
 };
 const money = (n: number) => `$${n.toFixed(2)}`;
 export const jobRoute = (id: string): Route => `research/${id}`;
-const NAMES = { plugin: "Plugin research", problem: "Problem", question: "Question", sheet: "Build sheet" } as const;
+const NAMES = { plugin: "Plugin research", problem: "Problem", question: "Question", sheet: "Build sheet", clone: "Clone" } as const;
+const nameOf = (j: JobView) => (j.clone && j.type !== "clone" ? `Clone: ${j.type === "sheet" ? "build sheet" : "study"}` : NAMES[j.type]);
 const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric" });
 
 const refresh = (research: Research) => api.status().then((s) => research.look(s), () => research.look());
@@ -32,6 +34,31 @@ const tryIt = async (ui: UI, run: () => Promise<unknown>) => {
     ui.say((e as Error).message);
   }
 };
+
+const gaveUp = new Set<string>();
+let keeping = Promise.resolve();
+/** Puts every finished clone in the private folder, once, whichever device sees it first. */
+export function keepClones(ui: UI, jobs: JobView[]) {
+  // Oldest first, so a build sheet can link to its study.
+  const list = jobs.filter((j) => j.clone && j.state === "done" && !j.saved && !gaveUp.has(j.id)).reverse();
+  if (!list.length) return keeping;
+  return (keeping = keeping.then(async () => {
+    for (const j of list) {
+      if (gaveUp.has(j.id)) continue;
+      // One try each time the app is open. The button on its page is still there.
+      gaveUp.add(j.id);
+      try {
+        const { report } = await ui.research.open(j.id);
+        if (!report || !(await researchApi.saved(j.id, true)) || cloneNote(ui.vault, j.id)) continue;
+        if (await ui.attempt(async () => void (await saveClone(ui.vault, report, j)))) ui.say(`Saved in ${PRIVATE}: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
+        else await researchApi.saved(j.id, false);
+      } catch {
+        // No connection, or he removed it just now.
+        gaveUp.delete(j.id);
+      }
+    }
+  }));
+}
 
 /** The model, the money and the searches, in true numbers. */
 export function UsageLine({ full = false }: { full?: boolean }) {
@@ -66,9 +93,10 @@ export function AskBox() {
   const vault = useVault();
   const research = useResearch();
   const { off, usage } = research.view;
-  const { type, text } = research.draft;
+  const { type, text, kind } = research.draft;
+  const clone = type === "clone";
   /** Only problems and questions can use his own notes. */
-  const personal = type !== "plugin";
+  const personal = type === "problem" || type === "question";
   const [own, setOwn] = useState(true);
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -84,18 +112,28 @@ export function AskBox() {
   const mine = useMemo(() => relatedNotes(vault, text), [vault, vault.version, text]);
   const priv = useMemo(() => (personal && own ? privateParts(vault, text) : { notes: [] }), [vault, vault.version, text, personal, own]);
   const send = async () => {
-    if (!text.trim() || sending) return;
+    if (!text.trim() || sending || (clone && !kind)) return;
     setSending(true);
     const at = location.hash;
     await tryIt(ui, async () => {
-      const id = await research.act(researchApi.start({ type, text: text.trim(), ...(personal && own && { rig: priv.rig, notes: priv.notes }) }));
+      const id = await research.act(researchApi.start({ type, text: text.trim(), ...(clone && { kind }), ...(personal && own && { rig: priv.rig, notes: priv.notes }) }));
       set({ text: "" });
       // Unless he has gone somewhere else in the meantime.
       if (location.hash === at) ui.go(jobRoute(id));
     });
     setSending(false);
   };
+  const short = type === "plugin" || clone;
   const avg = usage?.average[type];
+  const cost = () => {
+    if (clone && !kind) return "Pick what it is, and the cost shows here.";
+    if (!usage) return "";
+    if (clone && kind === "plugin") {
+      const { plugin: a, sheet: b } = usage.average;
+      return a.count && b.count ? `The study and the build sheet cost about ${money(a.usd + b.usd)} together, going by the ones so far.` : "The study and the build sheet should cost about $0.60 to $1.80 together. That's a guess until the first ones are done.";
+    }
+    return avg?.count ? `One costs about ${money(avg.usd)}, going by the last ${avg.count === 1 ? "one" : avg.count}.` : `One should cost about ${usage.guess[type]}. That's a guess until the first one is done.`;
+  };
   return (
     <form
       aria-label="HEM Research"
@@ -106,22 +144,34 @@ export function AskBox() {
       }}
     >
       <div role="group" aria-label="What to research" className="flex flex-wrap gap-2">
-        {([["plugin", "A plugin", Plug], ["problem", "A problem", Wrench], ["question", "A question", CircleHelp]] as const).map(([t, name, Icon]) => (
+        {([["plugin", "A plugin", Plug], ["problem", "A problem", Wrench], ["question", "A question", CircleHelp], ["clone", "Clone", CopyPlus]] as const).map(([t, name, Icon]) => (
           <button key={t} type="button" aria-pressed={type === t} onClick={() => set({ type: t })} className="flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-lg border border-line px-1 py-1 text-center text-[0.9375rem] whitespace-nowrap aria-pressed:border-teal aria-pressed:text-teal">
             <Icon size={18} aria-hidden className="shrink-0" /> {name}
           </button>
         ))}
       </div>
+      {clone && (
+        <>
+          <div role="group" aria-label="What to clone" className="flex flex-wrap gap-2">
+            {CLONE_KINDS.map((k) => (
+              <button key={k} type="button" aria-pressed={kind === k} onClick={() => set({ kind: k })} className="min-h-12 flex-1 rounded-lg border border-line px-2 aria-pressed:border-gold aria-pressed:text-gold">
+                {k[0]!.toUpperCase() + k.slice(1)}
+              </button>
+            ))}
+          </div>
+          <p className="text-quiet">It studies everything the original does and writes the full build sheet for your own version. Both go in {PRIVATE}. The building itself is done by Claude Code, from that sheet.</p>
+        </>
+      )}
       <textarea
         ref={box}
-        rows={type === "plugin" ? 2 : 4}
-        maxLength={type === "plugin" ? 200 : 2000}
-        aria-label={type === "plugin" ? "Plugin name" : type === "problem" ? "What's wrong" : "Your question"}
-        placeholder={type === "plugin" ? "Plugin name, and the maker if you know it" : type === "problem" ? "What happens, in which DAW and plugin, and any error text" : "Ask anything about studio gear, plugins, mixing or your DAW"}
+        rows={short ? 2 : 4}
+        maxLength={short ? 200 : 2000}
+        aria-label={clone ? "What to copy the job of" : type === "plugin" ? "Plugin name" : type === "problem" ? "What's wrong" : "Your question"}
+        placeholder={clone ? (kind === "website" ? "Name or address of the website" : `Name of the ${kind ?? "thing"}, and the maker if you know it`) : type === "plugin" ? "Plugin name, and the maker if you know it" : type === "problem" ? "What happens, in which DAW and plugin, and any error text" : "Ask anything about studio gear, plugins, mixing or your DAW"}
         value={text}
         onChange={(e) => set({ text: e.target.value })}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && (type === "plugin" || ui.pc) && !e.nativeEvent.isComposing) {
+          if (e.key === "Enter" && !e.shiftKey && (short || ui.pc) && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void send();
           }
@@ -156,8 +206,8 @@ export function AskBox() {
           </button>
         </div>
       )}
-      <GoldButton type="submit" disabled={!text.trim() || sending || Boolean(off)}>
-        <Search size={18} aria-hidden /> {sending ? "Sending" : type === "plugin" ? "Research this plugin" : type === "problem" ? "Find a fix" : "Get an answer"}
+      <GoldButton type="submit" disabled={!text.trim() || sending || Boolean(off) || (clone && !kind)}>
+        {clone ? <CopyPlus size={18} aria-hidden /> : <Search size={18} aria-hidden />} {sending ? "Sending" : clone ? (kind ? `Clone this ${kind}` : "Pick what it is first") : type === "plugin" ? "Research this plugin" : type === "problem" ? "Find a fix" : "Get an answer"}
       </GoldButton>
       {off && (
         <p role="status">
@@ -172,7 +222,7 @@ export function AskBox() {
       {research.view.trouble && <p role="alert">{research.view.trouble}</p>}
       {usage && !off && (
         <p className="text-quiet">
-          Uses {usage.model}. {avg?.count ? `One costs about ${money(avg.usd)}, going by the last ${avg.count === 1 ? "one" : avg.count}.` : `One should cost about ${usage.guess[type]}. That's a guess until the first one is done.`}
+          Uses {usage.model}. {cost()}
         </p>
       )}
       {!off && <UsageLine />}
@@ -202,7 +252,7 @@ function WhatIsSent({ text, rig, notes }: { text: string; rig?: string; notes: {
           </div>
         ))}
       </section>
-      <p className="text-quiet">Notes with AI access set to "never" are left out, and so is any note that looks like it holds a serial or a password.</p>
+      <p className="text-quiet">Notes in {PRIVATE} and notes with AI access set to "never" are left out, and so is any note that looks like it holds a serial or a password.</p>
     </div>
   );
 }
@@ -223,7 +273,7 @@ export function JobList({ current }: { current?: string }) {
               <span className="min-w-0 flex-1 py-1">
                 <span className="line-clamp-2 break-words">{j.text}</span>
                 <span className="block text-sm text-quiet">
-                  {NAMES[j.type]}. {STATE[j.state]}
+                  {nameOf(j)}. {STATE[j.state]}
                 </span>
               </span>
             </RowButton>
@@ -288,8 +338,8 @@ export function JobScreen({ id }: { id: string }) {
     <div className="min-h-0 flex-1 overflow-y-auto" data-job={now.state}>
       <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-5">
         <div>
-          <p className="text-quiet">{NAMES[j.type]}</p>
-          <h1 className="text-2xl font-semibold break-words">{j.report?.type === "plugin" ? j.report.title : j.text}</h1>
+          <p className="text-quiet">{nameOf(j)}</p>
+          <h1 className="text-2xl font-semibold break-words">{j.report?.type === "plugin" || j.report?.type === "clone" ? j.report.title : j.text}</h1>
         </div>
         {busy(now) && (
           <>
@@ -325,6 +375,7 @@ export function JobScreen({ id }: { id: string }) {
             </GoldButton>
           </>
         )}
+        {now.state === "done" && now.message && <p role="alert">{now.message}</p>}
         {j.report && <Finished job={j} report={j.report} />}
         {!busy(now) && (
           <BoxButton onClick={remove}>
@@ -409,6 +460,7 @@ function Modules({ job }: { job: JobView }) {
 
 function Finished({ job, report: r }: { job: JobView; report: Report }) {
   const ui = useUI();
+  const vault = useVault();
   const research = useResearch();
   const [copied, setCopied] = useState(false);
   const body = useMemo(() => markdownOf(r), [r]);
@@ -417,34 +469,44 @@ function Finished({ job, report: r }: { job: JobView; report: Report }) {
     navigator.clipboard.writeText(copyText(r)).then(
       () => {
         setCopied(true);
-        ui.say(r.type === "sheet" ? "The whole build sheet is copied. Paste it into Claude Code." : r.type === "question" ? "The answer is copied." : "The whole report is copied.");
+        ui.say(r.type === "sheet" || r.type === "clone" ? "The whole build sheet is copied. Paste it into Claude Code." : r.type === "question" ? "The answer is copied." : "The whole report is copied.");
       },
       () => ui.say("The browser didn't allow copying. Save it as a note and copy it from there."),
     );
   const gaps = gapsIn(r.type === "plugin" ? r : { controls: [] });
   const makeSheet = () =>
     void tryIt(ui, async () => {
-      const id = await research.act(researchApi.start({ type: "sheet", text: r.title, from: job.id }));
+      const id = await research.act(researchApi.start({ type: "sheet", text: r.title, from: job.id, ...(job.clone && { clone: true }) }));
       ui.go(jobRoute(id));
     });
   const saved = (path: string) => {
     ui.say(`Saved: ${titleOf(path)}`);
     ui.go(noteRoute(path));
   };
+  const kept = job.clone ? cloneNote(vault, job.id) : undefined;
   const save = () => {
+    if (kept) return ui.go(noteRoute(kept.path));
+    if (job.clone) return void ui.attempt(async () => {
+      saved(await saveClone(ui.vault, r, job));
+      void researchApi.saved(job.id, true).catch(() => undefined);
+    });
     if (r.type === "plugin") return ui.open({ title: "Save as plugin note", side: "full", body: <SaveReview report={r} done={saved} /> });
-    void ui.attempt(async () => saved(r.type === "sheet" ? await saveSheet(ui.vault, r) : r.type === "question" ? await saveAnswer(ui.vault, r) : await saveProblem(ui.vault, r)));
+    void ui.attempt(async () => saved(r.type === "sheet" ? await saveSheet(ui.vault, r) : r.type === "clone" ? await saveClone(ui.vault, r, job) : r.type === "question" ? await saveAnswer(ui.vault, r) : await saveProblem(ui.vault, r)));
   };
   return (
     <>
       <div className="flex flex-wrap gap-3">
         <GoldButton className="flex-1 basis-40" onClick={save}>
-          <Save size={18} aria-hidden /> {r.type === "plugin" ? "Save as plugin note" : r.type === "sheet" ? "Save with the plugin note" : r.type === "question" ? "Save as a note" : "Save as problem note"}
+          {job.clone ? <Lock size={18} aria-hidden /> : <Save size={18} aria-hidden />} {job.clone ? (kept ? "Open my private note" : "Save in my private folder") : r.type === "plugin" ? "Save as plugin note" : r.type === "sheet" ? "Save with the plugin note" : r.type === "question" ? "Save as a note" : "Save as problem note"}
         </GoldButton>
         <BoxButton className="flex-1 basis-40" onClick={() => void copy()}>
-          {copied ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />} {copied ? "Copied" : r.type === "sheet" ? "Copy the whole sheet" : r.type === "question" ? "Copy the answer" : "Copy the whole report"}
+          {copied ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />} {copied ? "Copied" : r.type === "sheet" || r.type === "clone" ? "Copy the whole sheet" : r.type === "question" ? "Copy the answer" : "Copy the whole report"}
         </BoxButton>
       </div>
+      {job.clone && !kept && job.saved && <p role="note">Another of your devices saved this one. It shows up here after the next sync.</p>}
+      {job.clone && r.type === "plugin" && (
+        <p role="note">{sheet ? (busy(sheet) ? "The study is done. The build sheet is being written now." : "The study and the build sheet are both done.") : "The study is done. The build sheet isn't made yet. Tap the button below when you want it."}</p>
+      )}
       {r.type === "plugin" && r.controls.length > 0 && (
         <BoxButton
           className="!border-gold"

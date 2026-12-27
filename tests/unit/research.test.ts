@@ -1,8 +1,8 @@
 // Everything here is made up: the plugins, the companies, the people and the numbers.
 import { describe, expect, it } from "vitest";
 import { copyText, esc, markdownOf } from "../../src/research/markdown";
-import { changesFor, noteFor, privateParts, relatedNotes, savePlugin, saveAnswer, saveProblem, saveSheet } from "../../src/research/save";
-import type { Control, PluginReport, ProblemReport, Proof, SheetReport } from "../../src/research/types";
+import { changesFor, noteFor, privateParts, relatedNotes, savePlugin, cloneNote, saveClone, saveAnswer, saveProblem, saveSheet } from "../../src/research/save";
+import type { CloneReport, Control, Feature, PluginReport, ProblemReport, Proof, SheetReport } from "../../src/research/types";
 import { costOf, Money, mostFor, type Sql } from "../../server/money";
 import { findQuote, hideSerials, kindOf, loneHeadings, manualLinks, manualTree, markFor, mentions, neverMaker, numbersFit, pageText, rightPages, type Source } from "../../server/proof";
 import { noInvented } from "../../src/research/numbers";
@@ -10,6 +10,8 @@ import { builtOf, checkSheet, namer } from "../../src/research/check";
 import { gapsIn, gapWords, leftOff, missingOf, settingsFor } from "../../src/research/gaps";
 import { finishAnswer } from "../../server/answer";
 import { splitNote } from "../../src/vault/note";
+import { PRIVATE } from "../../src/vault/private";
+import { addFeatures, ownWords, tidyPlan } from "../../server/features";
 import { templateFiles } from "../../src/vault/templates";
 import { Vault } from "../../src/vault/vault";
 import { memoryStore } from "./store";
@@ -516,5 +518,64 @@ describe("templates and real notes with the same name", () => {
     expect(v.find("My Rig")!.path).toBe(path);
     expect(v.freeName("My Rig")).toBe("My Rig 2");
     await expect(v.create("Templates", "My Rig", "x")).rejects.toThrow(/already a note/);
+  });
+});
+
+describe("clones and the private folder", () => {
+  const page: Source = { n: 1, title: "Jotter", url: "https://example.com/j", kind: "maker", parts: [{ url: "https://example.com/j", text: "Up to 5 people can edit one list at the same time." }] };
+  const raw = (o: object) => ({ area: "Lists", name: "Shared lists", what: "Up to 5 people edit one list.", source: 1, quote: "Up to 5 people can edit one list", ...o });
+  const features: Feature[] = [];
+  const dropped = addFeatures(features, [raw({}), raw({ name: "shared-lists" }), raw({ name: "Big", what: "Up to 50 people." }), raw({ name: "Magic", quote: "it reads your mind" })], [page], "Jotter");
+  const report: CloneReport = { type: "clone", kind: "app", title: "Jotter", maker: "Sample Works", date: "2026-12-27", model: "Claude", usd: 0.3, sources: [page], missing: [], features, names: ["Own Idea"], screens: [], data: [], tools: [], unknown: [], steps: [{ title: "Lists", build: "Make lists", test: "Reload", features: [0] }] };
+  const start = async () => {
+    const v = new Vault(memoryStore(templateFiles(new Date())));
+    await v.load();
+    return v;
+  };
+
+  it("keeps only features a page proves, once each", () => {
+    expect(features.map((f) => f.name)).toEqual(["Shared lists"]);
+    expect(dropped).toBe(2);
+  });
+  it("takes the other company's names out and finds features without a step", () => {
+    expect(ownWords(["Jotter", "Sample Works"])("Like Jotter by Sample Works, not Jotters")).toBe("Like the original by the original, not Jotters");
+    const { plan, left } = tidyPlan({ names: ["My Jotter", "Own Idea"], screens: [], data: [], tools: [], unknown: [], steps: [{ title: "A", build: "B", test: "", features: [2, 2, 9, 0] }] }, 3, "Jotter", "");
+    expect([plan.names, plan.steps[0]!.features, left]).toEqual([["Own Idea"], [1], [0, 2]]);
+  });
+  it("puts the rules on the sheet, and says when a feature has no step", () => {
+    const text = markdownOf(report);
+    expect(text).toMatch(/Copy none of it, not one line/);
+    expect(text).toMatch(/one real Setup\.exe/);
+    expect(text).not.toMatch(/NOT READY/);
+    expect(markdownOf({ ...report, steps: [] })).toMatch(/NOT READY TO BUILD.*F1 Shared lists/);
+  });
+  it("saves a clone once, in the private folder, closed to AI", async () => {
+    const v = await start();
+    const path = await saveClone(v, report, { id: "job-1" });
+    expect(path).toBe(`${PRIVATE}/Jotter - HEM build sheet.md`);
+    expect(v.entries.get(path)!.fields.ai_access).toBe("never");
+    expect(cloneNote(v, "job-1")!.path).toBe(path);
+    expect(await saveClone(v, report, { id: "job-1" })).toBe(path);
+    expect(v.notes.filter((e) => e.path.startsWith(PRIVATE)).length).toBe(1);
+  });
+  it("never hands a private note to research, even one marked allow", async () => {
+    const v = await start();
+    const text = (await v.create("Inbox", "Jotter crackles", "---\ntype: note\nai_access: allow\n---\nJotter crackles loudly"), v.entries.get("Inbox/Jotter crackles.md")!.text);
+    expect(privateParts(v, "Jotter crackles").notes.length).toBe(1);
+    const move = v.planMove([["Inbox/Jotter crackles.md", `${PRIVATE}/Jotter crackles.md`]]);
+    await v.applyMove(move);
+    expect(v.entries.get(`${PRIVATE}/Jotter crackles.md`)!.text).toBe(text);
+    expect(privateParts(v, "Jotter crackles").notes).toEqual([]);
+    await v.create(PRIVATE, "New one", "---\nai_access: allow\n---\nx");
+    expect(v.entries.get(`${PRIVATE}/New one.md`)!.fields.ai_access).toBe("never");
+  });
+  it("is always there, and can't be renamed, moved or deleted", async () => {
+    const store = memoryStore([]);
+    await store.setSetting("folders", ["Inbox"]);
+    const v = new Vault(store);
+    await v.load();
+    expect(v.allFolders()).toContain(PRIVATE);
+    expect(() => v.planFolderMove(PRIVATE, "Open")).toThrow(/keeps its name/);
+    await expect(v.removeFolder(PRIVATE)).rejects.toThrow(/can't be deleted/);
   });
 });

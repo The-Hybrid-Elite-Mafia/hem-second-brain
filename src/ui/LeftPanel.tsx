@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronRight, Ellipsis, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Globe, House, Search, Settings, Trash2, Waypoints } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, FilePlus, FileText, Folder, FolderOpen, FolderPlus, Globe, House, Lock, Search, Settings, Trash2, Waypoints } from "lucide-react";
 import { type DragEvent, useMemo, useState } from "react";
 import { folderOf, join, titleOf } from "../vault/note";
+import { PRIVATE } from "../vault/private";
 import { noteRoute, type Route, searchRoute, useUI, useVault } from "./context";
 import { useActions } from "./actions";
 import { BoxButton, IconButton, RowButton } from "./parts";
@@ -96,7 +97,7 @@ function Tree({ route }: { route: Route }) {
     <ul className={depth ? "ml-4 border-l border-line pl-1" : ""}>
       {(data.folders.get(folder) ?? []).map((f) => {
         const isOpen = openFolders.has(f);
-        const Icon = isOpen ? FolderOpen : Folder;
+        const Icon = f === PRIVATE ? Lock : isOpen ? FolderOpen : Folder;
         return (
           <li key={f} {...drop(f)}>
             <div className={`flex items-center rounded-lg ${over === f ? "outline-2 outline-teal" : ""}`} {...drag("folder", f)} onContextMenu={(e) => (e.preventDefault(), act.folderMenu(f))}>

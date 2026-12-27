@@ -36,7 +36,7 @@ export interface UI {
   sync: Sync;
   research: Research;
   /** Opens HEM Research with the box ready to type in. */
-  ask: (start?: { type: "plugin" | "problem"; text: string }) => void;
+  ask: (start?: { type: "plugin" | "problem" | "clone"; text: string }) => void;
   pc: boolean;
   open: (o: Overlay) => void;
   close: () => Promise<void>;

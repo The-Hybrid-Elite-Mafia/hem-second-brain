@@ -1,5 +1,5 @@
 import { call, post, SyncError } from "../sync/api";
-import type { Ask, JobView, Usage } from "./types";
+import type { Ask, CloneKind, JobView, Usage } from "./types";
 
 export const researchApi = {
   usage: async () => (await call("/research/usage")).json() as Promise<Usage>,
@@ -11,6 +11,8 @@ export const researchApi = {
   again: async (id: string) => void (await post("/research/again", { id })),
   stop: async (id: string) => void (await post("/research/stop", { id })),
   remove: async (id: string) => void (await post("/research/remove", { id })),
+  /** True when this device is the one that gets to save it. */
+  saved: async (id: string, on: boolean) => ((await (await post("/research/saved", { id, on })).json()) as { yours: boolean }).yours,
   monthCap: async (usd: number) => (await post("/research/monthcap", { usd })).json() as Promise<Usage>,
   dayCap: async (usd: number) => (await post("/research/daycap", { usd })).json() as Promise<Usage>,
 };
@@ -28,10 +30,12 @@ export const busy = (j: JobView) => j.state === "waiting" || j.state === "workin
 export class Research {
   view: ResearchView = { jobs: [] };
   /** What he typed but hasn't sent yet, so leaving the screen doesn't lose it. */
-  draft: { type: "plugin" | "problem" | "question"; text: string } = { type: "plugin", text: "" };
+  draft: { type: "plugin" | "problem" | "question" | "clone"; text: string; kind?: CloneKind } = { type: "plugin", text: "" };
   /** Goes up each time an "ask" button is tapped, so the box takes the keyboard. */
   wantsFocus = 0;
   onDone: (j: JobView) => void = () => {};
+  /** Every time the list has been read. */
+  onList: (jobs: JobView[]) => void = () => {};
   private reports = new Map<string, JobView>();
   private runs = new Set<() => void>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -67,6 +71,7 @@ export class Research {
         if (was && was.state !== j.state) this.reports.delete(j.id);
         if (was && busy(was) && !busy(j) && j.state !== "stopped") this.onDone(j);
       }
+      this.onList(jobs);
     } catch (e) {
       const code = e instanceof SyncError ? e.code : "";
       this.set({ off: code === "login" ? "login" : code === "offline" ? "offline" : this.view.off, trouble: code === "login" || code === "offline" ? undefined : (e as Error).message });

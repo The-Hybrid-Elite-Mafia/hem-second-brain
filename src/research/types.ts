@@ -127,10 +127,38 @@ export interface AnswerReport extends Finished {
   type: "question";
   points: { text: string; step: boolean; mark: Mark; proof: Proof }[];
 }
-export type Report = PluginReport | ProblemReport | SheetReport | AnswerReport;
+/** One thing an app, website or game does. */
+export interface Feature {
+  area: string;
+  name: string;
+  what: string;
+  mark: Mark;
+  proof: Proof;
+}
+export const CLONE_KINDS = ["plugin", "app", "website", "game"] as const;
+export type CloneKind = (typeof CLONE_KINDS)[number];
+/** The study and the build sheet of an app, website or game in one. A plugin gets a plugin report and a sheet instead. */
+export interface CloneReport extends Finished {
+  type: "clone";
+  kind: Exclude<CloneKind, "plugin">;
+  maker: string;
+  product?: string;
+  features: Feature[];
+  names: string[];
+  /** `features` are places in the feature list. */
+  screens: { name: string; shows: string; features: number[] }[];
+  data: string[];
+  tools: { part: string; use: string; why: string }[];
+  steps: { title: string; build: string; test: string; features: number[] }[];
+  unknown: { what: string; check: string }[];
+}
+export type Report = PluginReport | ProblemReport | SheetReport | AnswerReport | CloneReport;
 
 export interface Ask {
-  type: "plugin" | "problem" | "question" | "sheet";
+  type: "plugin" | "problem" | "question" | "sheet" | "clone";
+  /** Part of a clone: the build sheet follows the study by itself, and it all goes in the private folder. */
+  clone?: boolean;
+  kind?: CloneKind;
   /** For a build sheet: the finished plugin research it is made from. For one module: the bundle it was ticked in. */
   from?: string;
   text: string;
@@ -145,6 +173,9 @@ export interface JobView {
   id: string;
   type: Ask["type"];
   text: string;
+  clone?: boolean;
+  /** A clone that one of his devices has put in the private folder. */
+  saved?: boolean;
   /** The research a build sheet belongs to. */
   from?: string;
   state: "waiting" | "working" | "pick" | "modules" | "done" | "failed" | "stopped";

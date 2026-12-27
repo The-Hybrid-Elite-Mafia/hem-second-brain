@@ -1,4 +1,4 @@
-import { CircleAlert, Download, FileText, FolderInput, Keyboard, LayoutTemplate, ListPlus, MonitorDown, PlugZap, RotateCcw, Search, Trash2, Wrench } from "lucide-react";
+import { CircleAlert, CopyPlus, Download, FileText, FolderInput, Keyboard, LayoutTemplate, ListPlus, MonitorDown, PlugZap, RotateCcw, Search, Trash2, Wrench } from "lucide-react";
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { install, isInstalled, saveToDownloads, storage, storageFacts, watchInstall } from "../device";
 import { localDate } from "../vault/head";
@@ -51,6 +51,9 @@ export function HomeScreen() {
   );
   return (
     <Page title="Home">
+      <BoxButton className="!border-gold" onClick={() => ui.ask({ type: "clone", text: "" })}>
+        <CopyPlus size={20} aria-hidden className="text-gold" /> CLONE
+      </BoxButton>
       <div className="grid gap-3 sm:grid-cols-3">
         <BoxButton onClick={act.myRig}>
           <Wrench size={20} aria-hidden className="text-gold" /> {vault.rig() ? "My Rig" : "Fill in My Rig"}

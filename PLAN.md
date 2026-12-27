@@ -50,6 +50,15 @@ A button after a plugin report. It turns the research into one full set of build
 - One tap to copy it all, saved with the plugin note
 - Test: one real sheet, shown to Steven
 
+### CLONE
+
+A button on Home and in HEM Research. Type the name of a plugin, app, website or game.
+
+- It lists everything the original does, with the exact words behind each thing, and writes the build sheet
+- Every feature has a build step and a test, or the sheet says NOT READY TO BUILD
+- It is saved in Hybrid's Private Folder by itself
+- Claude Code builds it from the sheet. The app can't make a finished plugin or a Setup.exe itself
+
 ### Test before it counts as done
 
 - Three real plugins, every knob checked against the maker's manual

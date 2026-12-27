@@ -37,6 +37,23 @@ test("first sync: backup first, made-up note first, then both devices are the sa
   assert.deepEqual(Object.fromEntries(Object.entries(a).filter(([p]) => p !== "README.md")), there);
 });
 
+test("the private folder goes to the private repo and the other device, and its notes are closed to AI", async (w) => {
+  const FOLDER = "Hybrid's Private Folder";
+  const pc = await w.device(PC);
+  await pc.start();
+  await pc.btn(`Menu for ${FOLDER}`).click();
+  await pc.btn("New note here").click();
+  await pc.page.getByRole("textbox", { name: `Name, in ${FOLDER}` }).fill("Made up secret");
+  await pc.btn("Make note").click();
+  await pc.page.locator(".cm-content").waitFor();
+  await pc.sync();
+  await w.arrives(`${FOLDER}/Made up secret.md`, "ai_access: never");
+  const phone = await w.device(PHONE);
+  await phone.start();
+  await phone.open(`${FOLDER}/Made up secret.md`);
+  assert.match((await phone.files())[`${FOLDER}/Made up secret.md`], /ai_access: never/);
+});
+
 test("check 1: no internet, edit, force-close, open: nothing lost, and it syncs later", async (w) => {
   const pc = await w.device(PC);
   await pc.import({ "Made up A.md": note("nte_a", "one\n\ntwo\n") });

@@ -2,6 +2,7 @@ import { FilePlus, FileText, FolderInput, FolderPlus, Pencil, Trash2 } from "luc
 import { pickFiles } from "../device";
 import { type Fields, localDate, readFields } from "../vault/head";
 import { folderOf, isGoodName, join, safeName, splitNote, titleOf } from "../vault/note";
+import { PRIVATE } from "../vault/private";
 import { blankNote, fillTemplate, mergeHead, placeFor, RIG_NOTE, rigFields } from "../vault/templates";
 import type { MovePlan } from "../vault/vault";
 import { type Incoming, readIncoming } from "../vault/zip";
@@ -192,29 +193,32 @@ export function makeActions(ui: UI) {
             rows={[
               ["New note here", FilePlus, () => a.newNote(folder)],
               ["New folder in here", FolderPlus, () => a.newFolder(folder)],
-              [
-                "Rename",
-                Pencil,
-                () =>
-                  ui.open({
-                    title: "Rename folder",
-                    body: (
-                      <AskText
-                        label="New name"
-                        start={titleOf(folder)}
-                        yes="Rename"
-                        problem={(v) => (v === titleOf(folder) ? "That's the name it has now." : isGoodName(v) ? undefined : "That name can't be used.")}
-                        run={(name) => a.moveFolder(folder, join(folderOf(folder), name))}
-                      />
-                    ),
-                  }),
-              ],
-              [
-                "Move to another folder",
-                FolderInput,
-                () => ui.open({ title: `Move ${titleOf(folder)}`, body: <PickFolder not={folderOf(folder)} inside={folder} pick={(f) => void ui.close().then(() => a.moveFolder(folder, join(f, titleOf(folder))))} /> }),
-              ],
-              ["Delete", Trash2, () => a.deleteFolder(folder)],
+              // The private folder keeps its name and place.
+              ...(folder === PRIVATE ? [] : ([
+                [
+                  "Rename",
+                  Pencil,
+                  () =>
+                    ui.open({
+                      title: "Rename folder",
+                      body: (
+                        <AskText
+                          label="New name"
+                          start={titleOf(folder)}
+                          yes="Rename"
+                          problem={(v) => (v === titleOf(folder) ? "That's the name it has now." : isGoodName(v) ? undefined : "That name can't be used.")}
+                          run={(name) => a.moveFolder(folder, join(folderOf(folder), name))}
+                        />
+                      ),
+                    }),
+                ],
+                [
+                  "Move to another folder",
+                  FolderInput,
+                  () => ui.open({ title: `Move ${titleOf(folder)}`, body: <PickFolder not={folderOf(folder)} inside={folder} pick={(f) => void ui.close().then(() => a.moveFolder(folder, join(f, titleOf(folder))))} /> }),
+                ],
+                ["Delete", Trash2, () => a.deleteFolder(folder)],
+              ] satisfies MenuRow[])),
             ]}
           />
         ),
@@ -234,7 +238,8 @@ export function makeActions(ui: UI) {
 export const useActions = () => makeActions(useUI());
 
 /** Each choice closes the menu first, unless it opens something of its own. */
-function Menu({ rows }: { rows: [name: string, icon: typeof Pencil, run: () => void][] }) {
+type MenuRow = [name: string, icon: typeof Pencil, run: () => void];
+function Menu({ rows }: { rows: MenuRow[] }) {
   const { close } = useUI();
   return (
     <ul className="p-2">

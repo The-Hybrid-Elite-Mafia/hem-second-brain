@@ -16,6 +16,8 @@
 - HEM Research, question: a straight answer to an everyday question
 - HEM Research, problem: finds fixes, says who each one worked for, and says so when nobody has a real one
 - MAKE MY BUILD SHEET: building instructions for a HEM version, made from a finished plugin report
+- CLONE: a plugin, app, website or game. It studies what the original does and writes the full build sheet by itself. For a plugin it is the plugin research and the build sheet in one go. Claude Code does the building, from the sheet
+- Hybrid's Private Folder: every clone is saved there by itself, by one device. The folder can't be renamed, moved or deleted
 - A count of every Claude dollar and web search this app uses, with stops for one job, the day and the month
 
 ## Decided
@@ -35,6 +37,9 @@
 - Prices and licences stay off build sheets. A sidechain is only there when the research found one
 - The thin report warning only comes up when a main control has no range. Shared controls such as Mix and Pan get the usual range
 - A build sheet's control list is copied from the report by the app, not written by the AI, so none can go missing
+- Notes in the private folder never go to Claude or the web search, whatever their own setting says. The lock is not a password: whoever can open the app can open the folder
+- A plugin that was already researched is not paid for again when it is cloned. When its report has big gaps, the build sheet waits for a tap
+- A clone is our own version: no code, names, logo, artwork or texts from the original, no way around a login, payment or copy protection, and closed plugins are never opened up. Public source code may be read for ideas, never copied, and every project read is listed
 - A note and a template can have the same name. Links go to the note
 - Logos are locked: the badge is the app icon and opening screen, the flat crown goes next to the name and on the browser tab
 - The phone ask box is on every screen, with Find next to it
@@ -57,6 +62,7 @@
 - Real manuals from FabFilter, Waves and Universal Audio are read page by page
 
 ## Not tested
+- CLONE for an app, website or game with the real Claude and the real web search
 - The 0.7.0 build sheet steps with the real Claude. The check was run on the first real sheet, and found the mistakes Steven found in it
 - How right a report is: three real plugins, every control checked against the manual, still to do
 - Whether a big manual fits in Cloudflare's free computing time. If it doesn't, the search service reads it instead

@@ -1,6 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Ask, JobView, Report, Usage } from "../src/research/types";
+import { gapsIn } from "../src/research/gaps";
+import { CLONE_KINDS, type CloneKind, type PluginReport } from "../src/research/types";
 import { Claude } from "./claude";
+import { cloneSteps } from "./clone";
 import { Trouble } from "./trouble";
 import type { Env } from "./index";
 import { dayOf, Money, resetDate } from "./money";
@@ -13,7 +16,7 @@ import { sheetSteps } from "./sheet";
 import { Web } from "./web";
 import type { Steps, Work } from "./work";
 
-const JOBS: Record<Ask["type"], { first: string; steps: Steps }> = { plugin: { first: "find", steps: pluginSteps }, problem: { first: "search", steps: problemSteps }, question: { first: "search", steps: questionSteps }, sheet: { first: "plan", steps: sheetSteps } };
+const JOBS: Record<Ask["type"], { first: string; steps: Steps }> = { plugin: { first: "find", steps: pluginSteps }, problem: { first: "search", steps: problemSteps }, question: { first: "search", steps: questionSteps }, sheet: { first: "plan", steps: sheetSteps }, clone: { first: "find", steps: cloneSteps } };
 /** Worth another go by itself. */
 const PASSING = new Set(["claude-busy", "search-down"]);
 
@@ -31,7 +34,8 @@ export class Desk extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, type TEXT NOT NULL, ask TEXT NOT NULL, state TEXT NOT NULL, step TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
-      created INTEGER NOT NULL, data TEXT NOT NULL DEFAULT '{}', sources TEXT NOT NULL DEFAULT '[]', message TEXT, options TEXT, report TEXT, cost REAL NOT NULL DEFAULT 0)`);
+      created INTEGER NOT NULL, data TEXT NOT NULL DEFAULT '{}', sources TEXT NOT NULL DEFAULT '[]', message TEXT, options TEXT, report TEXT, cost REAL NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS saved (id TEXT PRIMARY KEY)`);
   }
   private job = (id: unknown) => this.sql.exec<Row>("SELECT * FROM jobs WHERE id = ?", String(id)).toArray()[0];
 
@@ -67,8 +71,8 @@ export class Desk extends DurableObject<Env> {
         const r = this.job(b.id);
         const o = r?.state === "pick" ? (JSON.parse(r.options ?? "[]") as { name: string; maker: string }[])[Number(b.n)] : undefined;
         if (!o) throw new Trouble("bad-request", "That choice isn't here any more.", 409);
-        this.money.room(AI.toStart.plugin);
-        const ask: Ask = { type: "plugin", text: o.name, maker: o.maker };
+        this.money.room(AI.toStart[r!.type]);
+        const ask: Ask = { ...(JSON.parse(r!.ask) as Ask), text: o.name, maker: o.maker };
         this.sql.exec("UPDATE jobs SET ask = ?, state = 'waiting', step = 'find', tries = 0, options = NULL WHERE id = ?", JSON.stringify(ask), r!.id);
         return this.wake();
       }
@@ -81,6 +85,7 @@ export class Desk extends DurableObject<Env> {
         this.money.room(AI.toStart.plugin);
         const data = JSON.parse(r!.data) as PluginData;
         const sources = JSON.parse(r!.sources) as Source[];
+        const clone = this.isClone(r!);
         const ids: string[] = [];
         for (const m of picked) {
           // Tapping twice, or ticking one again, doesn't pay twice.
@@ -90,7 +95,7 @@ export class Desk extends DurableObject<Env> {
             continue;
           }
           const text = m.parts.length ? `${data.name} ${m.name}` : m.name;
-          const id = this.add({ type: "plugin", text, maker: data.maker, from: r!.id, module: m.name }, m.parts.length ? { step: "around", ...moduleJob(data, sources, m) } : undefined);
+          const id = this.add({ type: "plugin", text, maker: data.maker, from: r!.id, module: m.name, ...(clone && { clone }) }, m.parts.length ? { step: "around", ...moduleJob(data, sources, m) } : undefined);
           ids.push(id);
         }
         await this.wake();
@@ -104,6 +109,14 @@ export class Desk extends DurableObject<Env> {
         this.sql.exec("UPDATE jobs SET state = 'waiting', tries = 0, message = NULL WHERE id = ?", r.id);
         return this.wake();
       }
+      case "saved": {
+        // Only the first device that asks gets to save it, so the phone and the PC don't both make a note.
+        const id = String(b.id);
+        if (!this.job(id)) throw new Trouble("not-found", "That research isn't here any more.", 404);
+        const had = this.isSaved(id);
+        this.sql.exec(b.on === false ? "DELETE FROM saved WHERE id = ?" : "INSERT OR IGNORE INTO saved VALUES (?)", id);
+        return { yours: !had };
+      }
       case "stop":
         this.sql.exec("UPDATE jobs SET state = 'stopped', message = 'You stopped this.' WHERE id = ? AND state IN ('waiting', 'working', 'pick')", String(b.id));
         if (this.running?.id === b.id) this.running?.stop.abort();
@@ -112,6 +125,7 @@ export class Desk extends DurableObject<Env> {
         if (this.running?.id === b.id) this.running?.stop.abort();
         // The money it cost stays counted.
         this.sql.exec("DELETE FROM jobs WHERE id = ?", String(b.id));
+        this.sql.exec("DELETE FROM saved WHERE id = ?", String(b.id));
         return;
     }
     throw new Trouble("not-found", "There is nothing here.", 404);
@@ -120,8 +134,11 @@ export class Desk extends DurableObject<Env> {
   private async start(ask: Ask) {
     if (ask.type === "sheet" && this.job(ask.from)?.state !== "done") throw new Trouble("not-found", "The plugin report for this build sheet isn't here any more. Research the plugin again first.", 404);
     // A double tap doesn't pay twice.
-    const same = this.sql.exec<Row>("SELECT * FROM jobs WHERE state IN ('waiting', 'working')").toArray().find((r) => r.type === ask.type && JSON.parse(r.ask).text === ask.text && JSON.parse(r.ask).from === ask.from);
+    const same = this.sql.exec<Row>("SELECT * FROM jobs WHERE state IN ('waiting', 'working')").toArray().find((r) => r.type === ask.type && JSON.parse(r.ask).text === ask.text && JSON.parse(r.ask).from === ask.from && JSON.parse(r.ask).kind === ask.kind);
+    if (same && ask.clone) this.markClone(same);
     if (same) return same.id;
+    const known = ask.clone && ask.type === "plugin" ? this.known(ask.text) : undefined;
+    if (known) return this.cloneKnown(known);
     this.money.room(AI.toStart[ask.type]);
     const id = this.add(ask);
     await this.wake();
@@ -131,6 +148,34 @@ export class Desk extends DurableObject<Env> {
     const id = crypto.randomUUID();
     this.sql.exec("INSERT INTO jobs (id, type, ask, state, step, created, data, sources) VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?)", id, ask.type, JSON.stringify(ask), ready?.step ?? JOBS[ask.type].first, Date.now(), JSON.stringify(ready?.data ?? {}), JSON.stringify(ready?.sources ?? []));
     return id;
+  }
+  private isClone = (r: Row) => Boolean((JSON.parse(r.ask) as Ask).clone);
+  private isSaved = (id: string) => this.sql.exec("SELECT id FROM saved WHERE id = ?", id).toArray().length > 0;
+  private markClone = (r: Row) => void this.sql.exec("UPDATE jobs SET ask = ? WHERE id = ?", JSON.stringify({ ...(JSON.parse(r.ask) as Ask), clone: true }), r.id);
+  /** A plugin he already has a report on isn't paid for again. */
+  private known(text: string) {
+    const want = text.toLowerCase().replace(/\s+/g, " ");
+    return this.sql.exec<Row>("SELECT * FROM jobs WHERE type = 'plugin' AND state IN ('done', 'modules') ORDER BY created DESC").toArray().find((r) => {
+      const ask = JSON.parse(r.ask) as Ask;
+      const p = JSON.parse(r.report || "null") as PluginReport | null;
+      return [ask.text, `${ask.maker} ${ask.text}`, p?.title, `${p?.maker} ${p?.title}`].some((n) => n?.toLowerCase() === want);
+    });
+  }
+  private sheetOf = (id: string) => this.sql.exec<Row>("SELECT * FROM jobs WHERE type = 'sheet' AND state IN ('waiting', 'working', 'done') ORDER BY created DESC").toArray().find((r) => (JSON.parse(r.ask) as Ask).from === id);
+  private async cloneKnown(r: Row) {
+    const sheet = this.sheetOf(r.id) ?? this.sheetNext(r);
+    this.markClone(r);
+    if (!sheet) return r.id;
+    this.markClone(sheet);
+    await this.wake();
+    return sheet.id;
+  }
+  /** Lines up the build sheet for a finished study. A report with big gaps waits for him to decide, because the sheet costs money. */
+  private sheetNext(r: Row): Row | undefined {
+    const p = JSON.parse(r.report || "null") as PluginReport | null;
+    if (!p?.controls.length || gapsIn(p).thin) return;
+    this.money.room(AI.toStart.sheet);
+    return this.job(this.add({ type: "sheet", text: p.title, from: r.id, clone: true }));
   }
   /** The modules of a bundle that already have a job. */
   private children = (id: string) =>
@@ -183,6 +228,14 @@ export class Desk extends DurableObject<Env> {
         const report = { ...next.report, date: dayOf(Date.now()), model: claude.answered ?? work.data.model ?? AI.name, usd: this.money.ofJob(id) } as Report;
         this.sql.exec("UPDATE jobs SET report = ? WHERE id = ? AND state = 'working'", JSON.stringify(report), id);
         end("done", null);
+        const now = this.job(id);
+        if (now?.state === "done" && now.type === "plugin" && this.isClone(now) && !this.sheetOf(id))
+          try {
+            this.sheetNext(now);
+          } catch (e) {
+            if (!(e instanceof Trouble)) throw e;
+            this.sql.exec("UPDATE jobs SET message = ? WHERE id = ?", `The study is finished, but the build sheet didn't start. ${e.message}`, id);
+          }
       }
     } catch (e) {
       const t = e instanceof Trouble ? e : undefined;
@@ -211,7 +264,7 @@ export class Desk extends DurableObject<Env> {
     const step = JOBS[r.type].steps[r.step]?.says ?? "";
     return {
       id: r.id, type: r.type, text: ask.maker ? `${ask.maker} ${ask.text}` : ask.text, state: r.state, step: r.state === "waiting" ? "Waiting for its turn" : step, created: r.created, usd: r.cost,
-      ...(ask.from && { from: ask.from }),
+      ...(ask.from && { from: ask.from }), ...((ask.clone || r.type === "clone") && { clone: true, saved: this.isSaved(r.id) }),
       ...(r.options && r.state === "modules" ? { modules: this.modules(r) } : r.options ? { options: JSON.parse(r.options) } : {}), ...(r.message && { message: r.message }), ...(r.report && { report: JSON.parse(r.report) as Report }),
     };
   }
@@ -234,7 +287,12 @@ function readAsk(b: Record<string, unknown>): Ask {
   if (!(type in JOBS) || !text) throw new Trouble("bad-request", "Type something first.", 400);
   const most = type === "problem" || type === "question" ? 2000 : 200;
   if (text.length > most) throw new Trouble("bad-request", `That's too long. Keep it under ${most} letters.`, 400);
-  if (type === "sheet") return { type, text, from: String(b.from) };
+  if (type === "clone") {
+    if (!CLONE_KINDS.includes(b.kind as CloneKind)) throw new Trouble("bad-request", "Pick what it is first: a plugin, an app, a website or a game.", 400);
+    // A plugin goes through the plugin study, which reads the manual control by control.
+    return b.kind === "plugin" ? { type: "plugin", text, clone: true } : { type, text, kind: b.kind as CloneKind };
+  }
+  if (type === "sheet") return { type, text, from: String(b.from), ...(b.clone === true && { clone: true }) };
   if (type === "plugin") return { type, text };
   const notes = Array.isArray(b.notes) ? b.notes.slice(0, 5).map((n: { title?: unknown; text?: unknown }) => ({ title: String(n.title ?? "").slice(0, 200), text: String(n.text ?? "").slice(0, 2000) })) : undefined;
   return { type, text, ...(b.rig ? { rig: String(b.rig).slice(0, 3000) } : {}), ...(notes?.length && { notes }) };

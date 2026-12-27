@@ -246,6 +246,58 @@ try {
   assert.equal((await call.done(slow, "stopped")).state, "done");
   check("stop stops it, a double tap starts one, and it can go on again");
 
+  {
+    // A server of its own, because the first one is close to its searches for the day.
+    const own = await startServer(PORT + 3, { ...gh, ...webVars(PORT + 60) });
+    others.push(own);
+    const call = calls(own);
+    await call("/login", { key: KEY });
+    await call("/research/daycap", { usd: 25 });
+    const app = await call.run({ type: "clone", kind: "app", text: "Jotter" });
+    assert.equal(app.state, "done", app.message);
+    assert.deepEqual(app.report.features.map((f) => [f.name, f.mark]), [["Shared lists", "maker"], ["Reminders", "maker"]]);
+    assert.deepEqual(app.report.steps.map((x) => x.features), [[0], [1]]);
+    assert.deepEqual(app.report.names, ["Own Idea"]);
+    assert.match(app.report.steps[1].build, /like the original/);
+    assert.match(app.report.missing.join(), /Proof for 2 other things/);
+    assert.deepEqual([app.clone, app.saved], [true, false]);
+    assert.deepEqual([(await call("/research/saved", { id: app.id, on: true })).body.yours, (await call("/research/saved", { id: app.id, on: true })).body.yours], [true, false]);
+    await call("/research/saved", { id: app.id, on: false });
+    assert.equal((await call(`/research/job/${app.id}`)).body.saved, false);
+    const which = await call.run({ type: "clone", kind: "app", text: "Pads" });
+    assert.equal(which.state, "pick");
+    await call("/research/pick", { id: which.id, n: 0 });
+    const picked = await call.done(which.id, "pick");
+    assert.deepEqual([picked.type, picked.state, picked.report?.title, picked.report?.kind], ["clone", "done", "Jotter", "app"], picked.message);
+    assert.match((await call.run({ type: "clone", kind: "game", text: "Nosuch" })).message, /couldn't find a game/);
+    for (const b of [{ type: "clone", text: "Jotter" }, { type: "clone", kind: "person", text: "Jotter" }]) assert.equal((await call("/research/start", b)).status, 400);
+    check("an app clone lists only proven features, plans every one, asks which, and one device gets to save it");
+
+    // A plugin with a full report goes on to its sheet by itself. One with gaps waits.
+    const list = async () => (await call("/research/jobs")).body;
+    for (const j of await list()) await call("/research/remove", { id: j.id });
+    const suite = await call.run({ type: "clone", kind: "plugin", text: "Suite 3" });
+    assert.deepEqual([suite.type, suite.state, suite.clone], ["plugin", "modules", true]);
+    const { ids } = (await call("/research/modules", { id: suite.id, n: [0, 1] })).body;
+    await call.done(ids[0]);
+    const sheet = (await list()).find((j) => j.type === "sheet" && j.from === ids[0]);
+    assert.equal(sheet?.clone, true);
+    const made = await call.done(sheet.id);
+    assert.equal(made.state, "done", made.message);
+    await call.done(ids[1]);
+    assert.equal((await list()).filter((j) => j.type === "sheet").length, 1);
+    const asked = web.claude.length;
+    const again = (await call("/research/start", { type: "clone", kind: "plugin", text: made.report.plugin.title })).body.id;
+    assert.deepEqual([again, web.claude.length], [sheet.id, asked]);
+    check("a plugin clone writes its build sheet by itself, waits when the report has gaps, and never pays for a study twice");
+
+    const plain = await call.run({ type: "plugin", text: "Squish 7" });
+    const before = web.claude.length;
+    const reused = (await call("/research/start", { type: "clone", kind: "plugin", text: "example audio squish 7" })).body.id;
+    assert.deepEqual([reused, web.claude.length, (await call(`/research/job/${plain.id}`)).body.clone], [plain.id, before, true]);
+    check("a clone of an older report uses that report");
+  }
+
   for (const b of [{ type: "plugin", text: "" }, { type: "plugin", text: "x".repeat(300) }, { type: "magic", text: "x" }]) assert.equal((await call("/research/start", b)).status, 400);
   assert.equal((await call("/research/daycap", { usd: 1000 })).status, 400);
   assert.equal((await call("/research/daycap", { usd: 10 })).body.day.cap, 10);

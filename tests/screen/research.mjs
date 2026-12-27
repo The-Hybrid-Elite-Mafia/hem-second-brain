@@ -165,8 +165,52 @@ try {
   await btn(p, "Copy the whole sheet").waitFor({ timeout: 30_000 });
   check("phone: a bundle shows its modules to tick, each has its own report and sheet, and a thin one warns first");
 
+  const FOLDER = "Hybrid's Private Folder";
+  await p.goto(`${s.url}#home`);
+  await btn(p, "CLONE").tap();
+  assert.ok(await btn(p, "Pick what it is first").isDisabled());
+  await btn(p, "App").tap();
+  await p.getByRole("textbox", { name: "What to copy the job of" }).fill("Jotter");
+  await p.getByText(/One should cost about \$0\.20 to \$0\.80/).waitFor();
+  assert.deepEqual(await small(p), []);
+  assert.equal(await sideways(p), false);
+  await p.screenshot({ path: `${OUT}clone-ask-phone.png` });
+  await btn(p, "Clone this app").tap();
+  await btn(p, "Open my private note").waitFor({ timeout: 30_000 });
+  await p.getByRole("heading", { name: "Every feature (2)" }).waitFor();
+  assert.equal(await sideways(p), false);
+  await p.screenshot({ path: `${OUT}clone-sheet-phone.png` });
+  await btn(p, "Open my private note").tap();
+  await p.waitForFunction((f) => decodeURIComponent(location.hash) === `#/${f}/Jotter - HEM build sheet.md`, FOLDER);
+  await p.reload();
+  await p.getByText("not built yet").waitFor();
+  await btn(p, "Notes and folders").tap();
+  await btn(p, `Menu for ${FOLDER}`).waitFor();
+  await p.screenshot({ path: `${OUT}clone-folder-phone.png` });
+  await btn(p, `Menu for ${FOLDER}`).tap();
+  await btn(p, "New note here").waitFor();
+  assert.equal(await btn(p, "Rename").count() + (await btn(p, "Delete").count()), 0);
+  await btn(p, "Close").tap();
+  check("phone: CLONE studies an app, writes the sheet and puts it in the private folder by itself, and that folder can't be renamed or deleted");
+
+  // The app is closed while the module and its sheet are made. The next time it opens, both are put away.
+  await p.goto(`${s.url}#research`);
+  await p.getByRole("group", { name: "What to research" }).getByRole("button", { name: "Clone" }).tap();
+  await p.getByRole("group", { name: "What to clone" }).getByRole("button", { name: "Plugin" }).tap();
+  await p.getByRole("textbox", { name: "What to copy the job of" }).fill("Suite 3 Gate");
+  await btn(p, "Clone this plugin").tap();
+  await p.waitForFunction(() => /^#research\/./.test(location.hash));
+  await p.goto("about:blank");
+  await new Promise((r) => setTimeout(r, 9000));
+  await p.goto(`${s.url}#home`);
+  await btn(p, /Suite 3 Gate - HEM build sheet.*Private Folder/).waitFor({ timeout: 20_000 });
+  await btn(p, /Suite 3 Gate - study.*Private Folder/).waitFor();
+  assert.equal(await btn(p, /Suite 3 Gate - (study|HEM)/).count(), 2);
+  check("phone: a plugin clone finishes with the app closed, and its study and sheet are both in the private folder, once");
+
   web.claudeFails = ["slow"];
   await p.goto(`${s.url}#research`);
+  await btn(p, "A plugin").tap();
   await p.getByRole("textbox", { name: "Plugin name" }).fill("Squish 7 slow");
   await btn(p, "Research this plugin").tap();
   await btn(p, "Stop").waitFor();

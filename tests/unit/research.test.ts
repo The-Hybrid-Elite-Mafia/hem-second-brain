@@ -4,8 +4,8 @@ import { copyText, esc, markdownOf } from "../../src/research/markdown";
 import { changesFor, noteFor, privateParts, relatedNotes, savePlugin, saveAnswer, saveProblem, saveSheet } from "../../src/research/save";
 import type { Control, PluginReport, ProblemReport, Proof, SheetReport } from "../../src/research/types";
 import { costOf, Money, mostFor, type Sql } from "../../server/money";
-import { findQuote, hideSerials, kindOf, loneHeadings, manualLinks, manualTree, markFor, mentions, neverMaker, numbersFit, pageText, rightPages, type Source } from "../../server/proof";
-import { gapsIn } from "../../src/research/gaps";
+import { findQuote, hideSerials, kindOf, loneHeadings, manualLinks, manualTree, markFor, mentions, neverMaker, noInvented, numbersFit, pageText, rightPages, type Source } from "../../server/proof";
+import { gapsIn, gapWords, leftOff, missingOf, settingsFor } from "../../src/research/gaps";
 import { finishAnswer } from "../../server/answer";
 import { AI } from "../../server/settings";
 import { splitNote } from "../../src/vault/note";
@@ -149,10 +149,10 @@ const plugin = (more: Partial<PluginReport> = {}): PluginReport => ({
 const problem: ProblemReport = { type: "problem", title: "Squish 7 crackles in Example DAW", date: "2026-12-26", model: "Claude Test 1", usd: 0.1, causes: [], sources: plugin().sources, missing: [], fixes: [{ title: "Raise the buffer", steps: ["Open settings", "Pick 256"], why: "More time", risk: "careful", backup: "", proofs: [{ ...proof("256 fixed it", 2), who: "worked" }] }] };
 const sheet = (p = plugin()): SheetReport => ({
   type: "sheet", title: "x", date: "2026-12-26", model: "Claude Test 1", usd: 0.3, plugin: p, missing: [], sources: [{ n: 1, title: "A paper", url: "https://example.net/paper", kind: "site" }],
-  plans: p.controls.map((c, i) => ({ hemStart: i === 1 ? "10 ms" : "0 dB", startWhy: i === 1 ? "A time needs a value" : "", build: `drives ${c.name}`, test: `measure ${c.name}` })),
+  plans: p.controls.map((c) => ({ build: `drives ${c.name}`, test: `measure ${c.name}` })),
   path: [{ text: "Input to detector", fact: 0 }, { text: "Core color", fact: 2 }, { text: "Mix at the end" }],
   parts: [{ name: "Detector", controls: [0, 1, 2], method: "Smoothed level", steps: ["Do it"], proofs: [{ source: 1, url: "https://example.net/paper", quote: "a smoothed level" }] }, { name: "Color", controls: [3], method: "Waveshaper", steps: ["Shape"], proofs: [] }],
-  assumed: [{ what: "Knee", value: "6 dB", why: "Common", check: "Sweep it" }], unknown: [{ what: "The feel", check: "Listen on drums" }],
+  testing: [{ what: "The shape of the knee.", check: "Sweep it" }], unknown: [{ what: "The feel", check: "Listen on drums" }],
 });
 
 const start = async (...files: { path: string; text: string }[]) => {
@@ -211,15 +211,78 @@ describe("manuals made of many web pages", () => {
 
 describe("a report too thin to build from", () => {
   const c = (kind: string, range: string, start: string) => ({ ...plugin().controls[0]!, kind, range, start });
-  it("counts what's missing, and doesn't ask a meter or a button for a range", () => {
-    expect(gapsIn({ controls: [c("knob", "0 to 1", "0"), c("knob", "0 to 1", ""), c("meter", "", ""), c("button", "", ""), c("switch", "", "")] }).thin).toBe(false);
-    expect(gapsIn({ controls: [c("knob", "", ""), c("knob", "0 to 1", ""), c("knob", "0 to 1", "1")] }).thin).toBe(true);
-    expect(gapsIn({ controls: [] }).thin).toBe(true);
+  it("only warns about a main control with no range", () => {
+    const thin = (...l: Control[]) => gapsIn({ controls: l }).thin;
+    expect(thin(c("knob", "0 to 1", ""), c("meter", "", ""), c("button", "", ""), c("switch", "", ""), control("Mix", { range: "", start: "" }), control("Pan", { range: "" }))).toBe(false);
+    expect(thin(c("knob", "0 to 1", "0"), control("Attack", { range: "" }))).toBe(true);
+    expect(gapWords(gapsIn({ controls: [control("Attack", { range: "", section: "Band 1" })] }))).toBe("No range was found for this main control: Attack (Band 1).");
   });
   it("puts a warning on the sheet itself", () => {
     const s = sheet();
     s.plugin.controls = s.plugin.controls.map((x) => ({ ...x, range: "", start: "" }));
-    expect(markdownOf(s)).toContain("WARNING: this sheet has big gaps.");
+    expect(markdownOf(s)).toContain("WARNING: this sheet has a big gap.");
+  });
+});
+
+/** The shape of a real module report from version 0.5, with made-up names: no "module" on it, and holes only in what's shared. */
+const old = (): PluginReport => {
+  const at = (page: string, place: string) => (quote: string): Proof => ({ source: 1, url: `https://docs.example.com/suite3/docs/${page}/#:~:text=De-esser`, place, quote });
+  const [own, all] = [at("de-esser", "De-esser"), at("global", "Global Controls")];
+  return plugin({
+    title: "Suite 3 De-esser", manual: { n: 1, title: "Example Audio Suite 3 manual, De-esser", url: "https://docs.example.com/suite3/docs/de-esser/", kind: "manual" },
+    controls: [
+      control("Cutoff", { range: "800 Hz to 8 kHz", start: "2.5 kHz", unit: "Hz", proof: own("cutoff words here") }), control("Threshold", { range: "-20 dB to 0 dB", start: "", proof: own("threshold words here") }), control("Listen", { kind: "button", range: "", start: "", proof: own("listen words here") }),
+      control("Reduction", { kind: "slider", section: "Overview page", range: "", start: "", unit: "", proof: all("reduction words here") }), control("Output gain", { range: "-60 dB to +10 dB", start: "0 dB", proof: all("output words here") }),
+      control("Pan", { range: "", start: "center", proof: all("pan words here") }), control("Mix", { range: "", start: "", section: "I/O panel", proof: all("mix words here") }), control("Mix", { range: "", start: "", section: "Module chain", proof: all("chain mix words") }),
+      control("Solo", { kind: "button", range: "", start: "", section: "Module chain", proof: all("solo words here") }), control("Power button", { kind: "button", range: "", start: "", section: "Module chain", proof: all("power words here") }), control("Bypass", { kind: "button", range: "", start: "", proof: all("bypass words here") }), control("Presets", { kind: "menu", range: "", start: "", proof: all("presets words here") }),
+    ],
+    facts: [{ topic: "settings", name: "Vocal", text: "People set it to 5 kHz", mark: "measured", proof: proof("5 kHz") }, { topic: "setup", name: "Presets", text: "It has 400 presets", mark: "maker", proof: proof("400 presets") }],
+    fields: [{ name: "formats", value: ["vst3", "aax"], mark: "maker", proof: proof("VST3 and AAX") }],
+    missing: ["Its plugin formats.", "Its price.", "Settings people really use.", "The range of: Reduction (Overview page), Pan, Mix (I/O panel).", "The default of: Mix (I/O panel), Threshold."],
+  });
+};
+describe("a module report he already has", () => {
+  it("isn't called thin over Mix, Pan and Reduction", () => {
+    expect(gapsIn(old()).thin).toBe(false);
+    const r = old();
+    r.controls[0]!.range = "";
+    expect(gapWords(gapsIn(r))).toContain("this main control: Cutoff.");
+    expect(gapsIn({ ...old(), controls: old().controls.slice(3) }).noMain).toBe(true);
+  });
+  it("doesn't say a thing is missing when it's in the report, and leaves shared controls out of the gaps", () => {
+    expect(missingOf(old())).toEqual(["Its price.", "Settings people really use.", "The default of: Threshold."]);
+    expect(missingOf({ ...old(), missing: missingOf(old()) })).toEqual(missingOf(old()));
+    expect(markdownOf(old())).not.toContain("Its plugin formats.");
+  });
+  it("uses the original's settings first, then the usual ones as our choice, and never lets the AI overrule the manual", () => {
+    const r = old();
+    const say = (i: number, plan = {}) => { const s = settingsFor(r, r.controls[i]!, plan); return [s.range?.value, s.range?.from, s.start?.value, s.start?.from]; };
+    expect(say(0, { start: "4 kHz", range: "1 Hz to 2 Hz" })).toEqual(["800 Hz to 8 kHz", "original", "2.5 kHz", "original"]);
+    expect(say(1, { start: "-90 dB" })).toEqual(["-20 dB to 0 dB", "original", "0 dB", "ours"]);
+    expect(say(2)).toEqual([undefined, undefined, "off", "ours"]);
+    expect(say(3)).toEqual(["0% to 100%", "ours", "0%", "ours"]);
+    expect(say(5)).toEqual(["100% left to 100% right", "ours", "center", "original"]);
+    expect(say(6)).toEqual(["0% to 100%", "ours", "100%", "ours"]);
+    r.controls[0] = { ...r.controls[0]!, range: "", start: "" };
+    expect(say(0, { start: "4 kHz", range: "1 kHz to 9 kHz" })).toEqual(["", "testing", "", "testing"]);
+  });
+  it("makes a sheet with no presets, no dead knobs, and a reason for each one left off", () => {
+    const md = markdownOf(sheet(old()));
+    expect(old().controls.filter(leftOff(old())).map((c) => `${c.name} ${c.section}`.trim())).toEqual(["Mix Module chain", "Solo Module chain", "Power button Module chain", "Presets"]);
+    expect(md).toContain("Build all 8 controls below.");
+    expect(md.match(/^- \[ \] \*\*C\d+\*\*/gm)).toHaveLength(8);
+    expect(md).toContain("## Not on this plugin, and why");
+    expect(md).toContain("Range: 0% to 100%, **our choice**. Starts at: 100%, **our choice**.");
+    expect(md).toContain("Range: 800 Hz to 8 kHz, the same as the original. Starts at: 2.5 kHz, where the original starts.");
+    expect(md).not.toMatch(/WARNING|400 presets|5 kHz\b(?<!2\.5 kHz)|Settings people really use/);
+    for (const w of ["same dry vocal", "free trial", "the manual says", "That isn't a preset, and it has to work"]) expect(md).toContain(w);
+    footnotesFit(md);
+  });
+  it("takes out numbers nobody gave", () => {
+    const known = "Range: 800 Hz to 8 kHz. It adds 110 ms. Default: 2.5 kHz.";
+    expect(noInvented("Use a 10 ms attack and a 5-10 ms hold.", known)).toBe("Use a (set by testing) attack and a (set by testing) hold.");
+    expect(noInvented("Map 800 Hz to 8 kHz, start at 2.5 kHz, 0 dB, 100%.", known)).toBe("Map 800 Hz to 8 kHz, start at 2.5 kHz, 0 dB, 100%.");
+    expect(noInvented("exp(-1/(t*fs)) with 2 filters", known)).toBe("exp(-1/(t*fs)) with 2 filters");
   });
 });
 
@@ -255,18 +318,18 @@ describe("the build sheet", () => {
     expect(md).toMatch(/- \[ \] \*\*C1\*\* \*\*HEM name: Trigger Level\*\*\n  - HEM names for the choices: Fat = Warm\.\n  - In the original: \*\*Threshold\*\*/);
     expect(md).toContain("**C2** **HEM name: ask Steven**");
     expect(md).toContain("Ideas to show Steven: Made Up Name. Nobody has checked");
-    expect(md).toContain("Don't copy the original's preset names or settings.");
+    expect(md).toContain("No presets. Not theirs, not ours, no preset menu");
   });
   const md = markdownOf(sheet());
   it("has every control on its own, even two with the same name", () => {
     expect(md.match(/^- \[ \] \*\*C\d+\*\*/gm)).toHaveLength(5);
     expect(md).toContain("Build all 5 controls below. Don't drop any and don't combine any.");
-    for (const w of ["drives Threshold", "drives Attack", "measure GR", "HEM version starts at: 10 ms. A time needs a value."]) expect(md).toContain(w);
+    for (const w of ["drives Threshold", "drives Attack", "measure GR", "Ours: Range: 0 to 10, the same as the original. Starts at: 0, where the original starts.", "Nothing to set. It reads the real audio."]) expect(md).toContain(w);
     footnotesFit(md);
   });
   it("still lists a control that has no plan", () => {
     const s = sheet();
-    s.plans[2] = { hemStart: "", startWhy: "", build: "", test: "" };
+    s.plans[2] = { build: "", test: "" };
     expect(markdownOf(s).match(/^- \[ \] \*\*C\d+\*\*/gm)).toHaveLength(5);
     expect(markdownOf(s)).toContain("Build: not worked out. Do this before building.");
   });
@@ -274,11 +337,11 @@ describe("the build sheet", () => {
     const list = md.slice(md.indexOf("## ASSUMED"), md.indexOf("## Tests that prove"));
     const have = new Set([...list.matchAll(/^- \*\*A(\d+)\*\*/gm)].map((m) => m[1]));
     for (const m of md.matchAll(/ASSUMED A(\d+)/g)) expect(have.has(m[1])).toBe(true);
-    for (const w of ["C4 Color", "Maybe a tube", "Mix at the end", "Core color", "How to build \"Color\"", "Knee"]) expect(list).toContain(w);
+    for (const w of ["C4 Color", "Maybe a tube", "Mix at the end", "Core color", "How to build \"Color\""]) expect(list).toContain(w);
     expect(md).not.toContain("*Guess*");
   });
   it("has Steven's rules, the parts he asked for and the tests", () => {
-    for (const w of ["Our own name", "no decompiling", "C++23", "No JUCE", "ASIO", "Knobs start at zero unless", "No fake meters", "## Signal path, in order", "## Modes", "## Meters", "## Latency", "## Sidechain", "## Mono and stereo", "## How to build each part", "Bypass is exact", "Levels match", "No clicks", "No memory grabbed on the audio thread", "## What we can't know from the outside", "ask Steven. Don't pick one yourself", "https://example.net/paper"]) expect(md).toContain(w);
+    for (const w of ["Our own name", "no decompiling", "C++23", "No JUCE", "ASIO", "same range as the original, and starts where the original starts", "No dead knobs", "## Remembering the knobs with the song", "## Testing ours against the original", "The shape of the knee. How to set it: Sweep it.", "no fake meters", "## Signal path, in order", "## Modes", "## Meters", "## Latency", "## Sidechain", "## Mono and stereo", "## How to build each part", "Bypass is exact", "Levels match", "No clicks", "No memory grabbed on the audio thread", "## What we can't know from the outside", "ask Steven. Don't pick one yourself", "https://example.net/paper"]) expect(md).toContain(w);
   });
 });
 

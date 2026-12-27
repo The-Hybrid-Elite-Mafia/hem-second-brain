@@ -82,6 +82,7 @@ try {
   check("phone: the report is checked, then saved as a plugin note");
 
   await btn(p, "MAKE MY BUILD SHEET").tap();
+  await btn(p, "Make it anyway").tap();
   await btn(p, "Copy the whole sheet").waitFor({ timeout: 30_000 });
   await p.screenshot({ path: `${OUT}research-sheet-phone.png` });
   await btn(p, "Copy the whole sheet").tap();
@@ -89,6 +90,8 @@ try {
   const sheet = await p.evaluate(() => navigator.clipboard.readText());
   assert.equal(sheet.match(/^- \[ \] \*\*C\d+\*\*/gm).length, 4);
   assert.match(sheet, /## ASSUMED: every guess in one list/);
+  assert.match(sheet, /No presets\./);
+  assert.match(sheet, /## SET BY TESTING/);
   await btn(p, "Save with the plugin note").tap();
   await p.waitForFunction(() => decodeURIComponent(location.hash).endsWith("Squish 7 - HEM build sheet.md"));
   await p.goto(`${s.url}#/Plugins/Example Audio/Squish 7.md`);
@@ -148,9 +151,9 @@ try {
   await btn(p, "Research these 2 modules").tap();
   await btn(p, /Echo.*Ready/).waitFor({ timeout: 40_000 });
   await btn(p, /Echo.*Ready/).tap();
-  await p.getByText("Too thin to build from yet.").waitFor();
+  await p.getByText(/Too thin to build from yet/).waitFor();
   await btn(p, "MAKE MY BUILD SHEET").tap();
-  await p.getByText(/full of guesses/).waitFor();
+  await p.getByText(/has to be set by testing/).waitFor();
   await p.screenshot({ path: `${OUT}research-thin-phone.png` });
   await btn(p, "Cancel").tap();
   await p.goto(bundle);

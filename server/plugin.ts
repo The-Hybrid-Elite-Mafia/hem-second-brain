@@ -1,4 +1,4 @@
-import { wantsRange, wantsStart } from "../src/research/gaps";
+import { missingOf, wantsRange, wantsStart } from "../src/research/gaps";
 import type { Control, SourceInfo, Topic } from "../src/research/types";
 import { TOPICS } from "../src/research/types";
 import { Trouble } from "./trouble";
@@ -363,19 +363,17 @@ ${fieldHelp}
       data.dropped += dropped;
       const info = ({ n, title, url, kind }: Source): SourceInfo => ({ n, title, url, kind });
       const manual = sources.find((s) => s.n === 1);
+      const fields = provenFields(r.fields, sources);
+      const about = { title: data.name, ...(data.whole && data.module && { module: data.module }), manual: manual && info(manual), controls: data.controls, facts, fields };
       return {
         report: {
           type: "plugin",
-          title: data.name,
+          ...about,
           maker: data.maker,
-          manual: manual && info(manual),
           product: data.product,
-          controls: data.controls,
-          facts,
-          fields: provenFields(r.fields, sources),
           videos: sources.filter((s) => s.kind === "video" && r.videos.includes(s.n)).map(info),
           sources: sources.map(info),
-          missing: [...data.missing, ...notFound(data, facts.map((f) => f.topic))],
+          missing: missingOf({ ...about, missing: [...data.missing, ...notFound(data, facts.map((f) => f.topic))] }),
         },
       };
     },
@@ -430,11 +428,9 @@ const TOPIC_NAMES: Partial<Record<Topic, string>> = {
 function notFound(data: Data, have: Topic[]) {
   const out = Object.entries(TOPIC_NAMES).flatMap(([t, words]) => (have.includes(t as Topic) ? [] : [words]));
   const names = (l: Control[]) => l.map((c) => (c.section ? `${c.name} (${c.section})` : c.name)).join(", ");
-  const [noRange, noStart, noWhat] = [data.controls.filter((c) => wantsRange(c) && !c.range), data.controls.filter((c) => wantsStart(c) && !c.start), data.controls.filter((c) => !c.what)];
+  const noWhat = data.controls.filter((c) => !c.what);
   if (!data.controls.length) out.unshift("Its controls. No page I could read lists them.");
   if (noWhat.length) out.push(`What these do, in words I could check: ${names(noWhat)}.`);
-  if (noRange.length) out.push(`The range of: ${names(noRange)}.`);
-  if (noStart.length) out.push(`The default of: ${names(noStart)}.`);
   if (data.loose.length) out.push(`Words that back up what Claude said about these controls, so they are NOT in the list above. Look for them in the plugin: ${[...new Set(data.loose)].filter((n) => !data.controls.some((c) => c.name === n)).join(", ")}.`);
   if (data.dropped) out.push(`Proof for ${data.dropped} other ${data.dropped === 1 ? "thing" : "things"} Claude said. The pages don't say ${data.dropped === 1 ? "it" : "them"}, so ${data.dropped === 1 ? "it was" : "they were"} left out.`);
   return out.filter((l) => !/in the plugin: \.$/.test(l));

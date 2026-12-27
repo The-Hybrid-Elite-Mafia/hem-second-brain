@@ -26,7 +26,10 @@
 - Research runs on the server in small saved steps, so a locked phone doesn't stop it
 - Only the typed words go to the web search. My Rig and notes go only to Claude, only for problems, and never when marked `ai_access: never`
 - Every control on a build sheet gets a HEM name. The server refuses the original's word, and takes the other company's names out of the plans
-- A build sheet warns first when a third of the ranges and defaults are missing, or half of either
+- A build sheet builds the plugin the way it comes from its maker: same controls, ranges and starts, no presets. What the manual doesn't give is neutral and marked "our choice"
+- Numbers nobody published are never filled in. The server takes made-up ones out of the plan, and the sheet lists them as "set by testing"
+- Controls that only work inside a bigger plugin's chain are left off a module's sheet, with the reason
+- The thin report warning only comes up when a main control has no range. Shared controls such as Mix and Pan get the usual range
 - A build sheet's control list is copied from the report by the app, not written by the AI, so none can go missing
 - A note and a template can have the same name. Links go to the note
 - Logos are locked: the badge is the app icon and opening screen, the flat crown goes next to the name and on the browser tab
@@ -50,7 +53,7 @@
 - Real manuals from FabFilter, Waves and Universal Audio are read page by page
 
 ## Not tested
-- The 0.5.0 research steps with the real Claude. The manual reader is tested on a real online manual with 27 pages
+- A build sheet with the real Claude. Steven checked one real module report against its manual, and its main controls matched
 - How right a report is: three real plugins, every control checked against the manual, still to do
 - Whether a big manual fits in Cloudflare's free computing time. If it doesn't, the search service reads it instead
 - The graph's speed on the real phone
@@ -62,4 +65,4 @@
 - Working straight from a PC folder: phase 5
 
 ## Next
-One real module against its manual, then three real plugins and one real build sheet. See PLAN.md.
+One real build sheet, then three real plugins and one real build sheet. See PLAN.md.

@@ -1,14 +1,14 @@
-import { gapsIn, gapWords } from "../src/research/gaps";
+import { gapsIn, gapWords, leftOff, missingOf, settingsFor } from "../src/research/gaps";
 import type { BuildPart, ControlPlan, PluginReport, SheetReport } from "../src/research/types";
 import { Trouble } from "./trouble";
-import { findQuote, kindOf, plain, type Source } from "./proof";
+import { findQuote, kindOf, noInvented, plain, type Source } from "./proof";
 import { arr, clean, int, obj, pages, RULES, type Steps, str, type Work } from "./work";
 
 interface Data {
   parts: { name: string; controls: number[]; query: string }[];
   path: SheetReport["path"];
   built: BuildPart[];
-  assumed: SheetReport["assumed"];
+  testing: NonNullable<SheetReport["testing"]>;
   unknown: SheetReport["unknown"];
   plans: (ControlPlan | null)[];
   asked: number;
@@ -23,12 +23,14 @@ const AT_ONCE = 40;
 
 const RULES_FOR_BUILD = `${RULES}
 
-You are planning an original plugin for the producer's own brand, HEM. It does the same kind of job as the plugin in the report.
+You are planning a plugin for the producer's own brand, HEM. It does the same job as the plugin in the report, with the same controls, the same ranges and the same behavior. Only the name, the look and the code are his own, and the code is written from scratch.
 - It has its own name, layout, look and code, and its own name for every control, mode and menu choice. Never plan to use the other company's names, logo, artwork, layout, presets or code, and never plan to open up, decompile or copy their plugin.
 - In everything you write, call their plugin "the original". Never write its name or its maker's name.
 - It's written in C++23 on his own Hybrid Core. No JUCE. VST3, and a standalone with ASIO.
-- Every control drives a real engine. No fake meters and no placeholders. No memory is grabbed on the audio thread.
-- Build with published methods. What nobody has published is a guess, and has to be called one.`;
+- No presets of any kind: no preset menu, no preset files, no suggested settings. Don't mention presets. The plugin still saves its knob positions with the song.
+- Every control does its real job. No dead knobs, no fake meters and no placeholders. No memory is grabbed on the audio thread.
+- Build with published methods. What nobody has published is a guess, and has to be called one.
+- Never make up a number for how the original behaves. When a time, a level, a slope, a ratio or a frequency isn't in the report, write "set by testing" where the number would go.`;
 
 const PLAIN = /^(?:the )?(?:de-?esser|compressor|limiter|gate|expander|reverb|delay|echo|chorus|flanger|phaser|eq|equali[sz]er|saturat(?:or|ion)|distortion|clipper|imager|pitch|vocoder|tape|filter|tremolo|vibrato)$/i;
 /** Words that belong to the other company: its name, and the plugin's. */
@@ -54,21 +56,27 @@ function unbranded<T>(x: T, r: PluginReport): T {
   return words.length ? (swap(x) as T) : x;
 }
 
+/** Everything the research can back up, for checking the numbers in a plan. The usual settings count as our choice. */
+const saidIn = (r: PluginReport) => [...r.controls.map((c) => { const s = settingsFor(r, c); return `${c.what} ${c.range} ${c.start} ${c.steps} ${c.unit} ${c.proof.quote} ${s.range?.value ?? ""} ${s.start?.value ?? ""}`; }), ...r.facts.filter((f) => f.mark === "maker" || f.mark === "measured").map((f) => `${f.text} ${f.proof.quote}`)].join("\n");
+
 const reportOf = (w: W) => {
   const r = w.load(w.ask.from ?? "");
   if (r?.type !== "plugin") throw new Trouble("not-found", "The plugin report for this build sheet isn't here any more. Research the plugin again first.", 404);
   if (!r.controls.length) throw new Trouble("not-found", "The report has no controls in it, so there is nothing to build from.", 409);
   return r;
 };
+const PRESET = /\bpresets?\b/i;
+const DYNAMIC = /de-?ess|compress|limit|gate|expand|duck|level(?:l?er|l?ing)|transient/i;
+
 /** The report as short lines. The same text every time, so it's only paid for in full once. */
 const lines = (r: PluginReport) =>
   `<report plugin=${JSON.stringify(r.title)} maker=${JSON.stringify(r.maker)}>
 CONTROLS
-${r.controls.map((c, i) => `C${i} | ${c.section || "-"} | ${c.name} | ${c.kind} | ${c.what || "what it does is not known"} | range: ${c.range || "not known"} | default: ${c.start || "not known"} | steps: ${c.steps || "not known"} | unit: ${c.unit || "-"}`).join("\n")}
+${r.controls.map((c, i) => leftOff(r)(c) ? `C${i} | not built: ${c.name}` : `C${i} | ${c.section || "-"} | ${c.name} | ${c.kind} | ${c.what || "what it does is not known"} | range: ${c.range || "not known"} | default: ${c.start || "not known"} | steps: ${c.steps || "not known"} | unit: ${c.unit || "-"}`).join("\n")}
 FACTS
-${r.facts.map((f, i) => `F${i} | ${f.topic} | ${f.mark} | ${f.text}`).join("\n")}
+${r.facts.flatMap((f, i) => (f.topic === "settings" || PRESET.test(f.text) ? [] : [`F${i} | ${f.topic} | ${f.mark} | ${f.text}`])).join("\n")}
 NOT KNOWN
-${r.missing.join("\n")}
+${missingOf(r).join("\n")}
 </report>`.replace(/[\u0000-\u0008]/g, "");
 
 export const sheetSteps: Steps = {
@@ -91,7 +99,7 @@ Also give "names": 5 ideas for what the HEM plugin could be called. Short, easy 
       const parts = a.parts.filter((p) => p.name && p.query).slice(0, 8);
       if (!parts.length) throw new Trouble("bad-answer", "Claude couldn't split this plugin into parts, so there is no sheet.", 502);
       const names = a.names.map((x) => clean(x, 40)).filter((x) => x && !borrowed(x, r)).slice(0, 5);
-      Object.assign(w.data, { names, parts, path: [], built: [], assumed: [], unknown: [], plans: r.controls.map(() => null), asked: 0 } satisfies Data);
+      Object.assign(w.data, { names, parts, path: [], built: [], testing: [], unknown: [], plans: r.controls.map(() => null), asked: 0 } satisfies Data);
       return { step: "methods" };
     },
   },
@@ -116,7 +124,7 @@ Also give "names": 5 ideas for what the HEM plugin could be called. Short, easy 
     async run(w: W) {
       const { data, claude, sources } = w;
       const r = reportOf(w);
-      const a = await claude.ask<{ parts: { name: string; controls: number[]; method: string; steps: string[]; proofs: { source: number; quote: string }[] }[]; path: { text: string; fact: number | null }[]; assumed: Data["assumed"]; unknown: Data["unknown"] }>({
+      const a = await claude.ask<{ parts: { name: string; controls: number[]; method: string; steps: string[]; proofs: { source: number; quote: string }[] }[]; path: { text: string; fact: number | null }[]; testing: Data["testing"]; unknown: Data["unknown"] }>({
         system: RULES_FOR_BUILD,
         shared: lines(r),
         question: `${pages(sources) || "(No pages on methods were found.)"}
@@ -124,22 +132,29 @@ Also give "names": 5 ideas for what the HEM plugin could be called. Short, easy 
 The parts to build: ${JSON.stringify(data.parts.map(({ name, controls }) => ({ name, controls })))}
 
 1. "parts": the same parts in the same order, with the same "controls". "method" names the published method in a sentence. "steps" are build steps for a programmer, with the math written out in plain text. "proofs" holds quotes from the pages that back up the method. If no page backs it, still give the best way you know, with an empty "proofs" list. The sheet will then call it a guess.
-2. "path": the signal path from input to output, one line for each stage. Include where mono and stereo split, where the sidechain is tapped, where bypass and mix sit, where the meters read, and where latency is added and reported. "fact" is the F number that says so, without the letter, or null when it's your guess.
-3. "assumed": every guess someone has to make to build this that the report doesn't settle: curves, time constants, order of stages, hidden behavior, ranges and defaults marked not known. "value" is what to start with, "why" the reason, "check" how to test it.
+2. "path": the signal path from input to output, one line for each stage. Include where mono and stereo split, where the sidechain is tapped, where bypass and mix sit, where the meters read, and where latency is added and reported. Leave out what no source tells and put it in "testing" instead when it's a number. "fact" is the F number that says so, without the letter, or null when it's your guess.
+3. "testing": everything about how the original behaves that the report doesn't give and that has to be set by testing: how fast it grabs and lets go, curves, slopes, detector type, the most it can turn down, main controls with no known range. "what" says it plainly, in words a producer knows, with no number. "check" says how to find it: what to play, what to measure, and how to know it's right.
 4. "unknown": what can't be known from the outside at all, so it needs listening and testing. "check" says what to play, what to compare and what to listen for.`,
         schema: obj({
           parts: arr(obj({ name: str, controls: arr(int), method: str, steps: arr(str), proofs: arr(obj({ source: int, quote: str })) })),
           path: arr(obj({ text: str, fact: { type: ["integer", "null"] } })),
-          assumed: arr(obj({ what: str, value: str, why: str, check: str })),
+          testing: arr(obj({ what: str, check: str })),
           unknown: arr(obj({ what: str, check: str })),
         }),
         maxOut: 32_000,
       });
-      const known = new Set(r.controls.keys());
-      data.built = a.parts.map((p) => ({ name: clean(p.name, 80), controls: [...new Set(p.controls)].filter((n) => known.has(n)), method: clean(p.method, 800), steps: p.steps.map((s) => clean(s, 1200)).filter(Boolean), proofs: p.proofs.flatMap((q) => findQuote(sources, q.source, q.quote) ?? []) }));
-      data.path = a.path.map((p) => ({ text: clean(p.text, 500), ...(p.fact !== null && r.facts[p.fact] && { fact: p.fact }) }));
-      data.assumed = a.assumed.map((x) => ({ what: clean(x.what), value: clean(x.value), why: clean(x.why), check: clean(x.check) }));
-      data.unknown = a.unknown.map((x) => ({ what: clean(x.what), check: clean(x.check) }));
+      const off = leftOff(r);
+      const known = new Set([...r.controls.keys()].filter((i) => !off(r.controls[i]!)));
+      const said = saidIn(r);
+      data.built = a.parts.map((p) => ({ name: clean(p.name, 80), controls: [...new Set(p.controls)].filter((n) => known.has(n)), method: noInvented(clean(p.method, 800), said), steps: p.steps.map((s) => noInvented(clean(s, 1200), said)).filter((s) => s && !PRESET.test(s)), proofs: p.proofs.flatMap((q) => findQuote(sources, q.source, q.quote) ?? []) }));
+      data.path = a.path.map((p) => ({ text: noInvented(clean(p.text, 500), said), ...(p.fact !== null && r.facts[p.fact] && { fact: p.fact }) }));
+      const plainOnes = (l: Data["testing"]) => l.map((x) => ({ what: noInvented(clean(x.what), said), check: clean(x.check) })).filter((x) => x.what && !PRESET.test(x.what));
+      data.testing = plainOnes(a.testing);
+      data.unknown = plainOnes(a.unknown);
+      // The one thing everybody needs for this kind of plugin, so it's never left unsaid.
+      const speed = /\b(?:attack|release)\b/i;
+      if (DYNAMIC.test(`${r.title} ${r.fields.find((f) => f.name === "category")?.value ?? ""}`) && !r.controls.some((c) => speed.test(c.name)) && !r.facts.some((f) => speed.test(f.text) && /\d/.test(f.text)) && !data.testing.some((x) => /attack|release|how fast|let(?:s|ting)? go|grab/i.test(x.what)))
+        data.testing.unshift({ what: "How fast it grabs the sound, and how fast it lets go.", check: "Play short bursts of the sound it reacts to, then silence, and look at how the level moves. Set ours until it moves the same as the original, or until it sounds right to Steven if there is no original to compare with." });
       return { step: "controls" };
     },
   },
@@ -148,7 +163,9 @@ The parts to build: ${JSON.stringify(data.parts.map(({ name, controls }) => ({ n
     async run(w: W) {
       const { data, claude, sources } = w;
       const r = reportOf(w);
-      const todo = data.plans.flatMap((p, i) => (p ? [] : [i])).slice(0, AT_ONCE);
+      const off = leftOff(r);
+      const said = saidIn(r);
+      const todo = data.plans.flatMap((p, i) => (p || off(r.controls[i]!) ? [] : [i])).slice(0, AT_ONCE);
       // Asked again for any it skipped, but not forever.
       if (todo.length && data.asked < Math.ceil(r.controls.length / AT_ONCE) + 2) {
         data.asked++;
@@ -159,20 +176,21 @@ The parts to build: ${JSON.stringify(data.parts.map(({ name, controls }) => ({ n
 - "control": the number, without the letter.
 - "hemName": HEM's own name for it on the screen. One to three plain words a producer gets right away. Never the original's word for it, not even a common one: "Threshold" could become "Trigger Level". Every control gets a different name.
 - "hemChoices": for a menu or a mode, HEM's own name for each choice, as "original = HEM name", split by commas. Plain values such as 2:1 or 24 dB stay as they are. Otherwise "".
-- "hemStart": where it starts. His rule: controls start at zero or off, unless one needs a set value to work, such as a frequency, a time or a ratio. For a meter or display write "nothing to set".
-- "startWhy": why it needs a set value, or "" when it starts at zero or off.
-- "build": what it drives in the engine: the exact thing it changes, how the value maps to it, and how it's smoothed so it doesn't click. For a meter, where it reads and how it moves.
-- "test": how to prove with numbers that it does its job: the signal to play, what to measure, and what the reading must be. Don't invent numbers the report doesn't have. Say "from the ASSUMED list" instead.`,
-          schema: obj({ plans: arr(obj({ control: int, hemName: str, hemChoices: str, hemStart: str, startWhy: str, build: str, test: str })) }),
+- "start": only when the report's default is not known: the setting that changes the sound the least, inside the range. When the default is known, or for a meter, "".
+- "range": only when the report's range is not known and the control isn't special to this plugin, such as an amount or a gain: the usual range for a control like that. Otherwise "".
+- "build": what it drives in the engine: the exact thing it changes, how the value maps to it over the original's whole range, and how it's smoothed so it doesn't click. When the report says it's the same setting as another control shown in a second place, say that, and drive the same value. For a meter, where it reads and how it moves.
+- "test": how to prove with numbers that it does its job: the signal to play, what to measure, and what the reading must be. Don't invent numbers the report doesn't have. Say "set by testing" instead.`,
+          schema: obj({ plans: arr(obj({ control: int, hemName: str, hemChoices: str, start: str, range: str, build: str, test: str })) }),
           maxOut: 24_000,
         });
-        for (const p of a.plans) if (todo.includes(p.control) && p.build && p.test) data.plans[p.control] = { hemName: clean(p.hemName, 60), hemChoices: clean(p.hemChoices, 600), hemStart: clean(p.hemStart, 120), startWhy: clean(p.startWhy, 300), build: clean(p.build, 900), test: clean(p.test, 900) };
+        for (const p of a.plans) if (todo.includes(p.control) && p.build && p.test) data.plans[p.control] = { hemName: clean(p.hemName, 60), hemChoices: clean(p.hemChoices, 600), start: clean(p.start, 60), range: clean(p.range, 80), build: noInvented(clean(p.build, 900), said), test: clean(p.test, 900) };
         return { step: "controls" };
       }
       // Names that are too close to the original get one more try. After that Steven picks.
       const bad = (i: number) => {
         const p = data.plans[i];
         const mine = plain(p?.hemName ?? "");
+        if (off(r.controls[i]!)) return false;
         return !p || !mine || mine === plain(r.controls[i]!.name) || borrowed(p.hemName!, r) || data.plans.some((q, j) => j < i && q && plain(q.hemName ?? "") === mine);
       };
       const again = r.controls.flatMap((_, i) => (data.plans[i] && bad(i) ? [i] : []));
@@ -194,15 +212,16 @@ The parts to build: ${JSON.stringify(data.parts.map(({ name, controls }) => ({ n
       const missing: string[] = [];
       if (nameless.length) missing.push(`Our own name for: ${nameless.join(", ")}. Steven has to pick ${nameless.length === 1 ? "one" : "them"}.`);
       const gaps = gapsIn(r);
-      if (gaps.thin) missing.unshift(`Too much to build from safely. ${gapWords(gaps)}`);
+      if (gaps.thin) missing.unshift(gapWords(gaps));
       const plans = data.plans.map((p, i): ControlPlan => {
         if (p) return p;
+        if (off(r.controls[i]!)) return { build: "", test: "" };
         missing.push(`A build plan for ${r.controls[i]!.name}. Claude left it out twice, so work it out before building.`);
-        return { hemName: "", hemStart: "", startWhy: "", build: "", test: "" };
+        return { hemName: "", build: "", test: "" };
       });
       for (const p of data.built) if (!p.proofs.length) missing.push(`A published method for "${p.name}". Its build steps are a guess.`);
-      if (r.controls.some((_, i) => !data.built.some((p) => p.controls.includes(i)))) missing.push(`Which part drives: ${r.controls.filter((_, i) => !data.built.some((p) => p.controls.includes(i))).map((c) => c.name).join(", ")}. They are screen or setup controls, or Claude didn't place them.`);
-      return { report: { type: "sheet", title: `Build sheet: ${r.title}`, names: data.names, plugin: r, ...unbranded({ plans, path: data.path, parts: data.built, assumed: data.assumed, unknown: data.unknown }, r), missing, sources: sources.map(({ n, title, url, kind }: Source) => ({ n, title, url, kind })) } satisfies Omit<SheetReport, "date" | "model" | "usd"> };
+      if (r.controls.some((c, i) => !off(c) && !data.built.some((p) => p.controls.includes(i)))) missing.push(`Which part drives: ${r.controls.filter((c, i) => !off(c) && !data.built.some((p) => p.controls.includes(i))).map((c) => c.name).join(", ")}. They are screen or setup controls, or Claude didn't place them.`);
+      return { report: { type: "sheet", title: `Build sheet: ${r.title}`, names: data.names, plugin: r, ...unbranded({ plans, path: data.path, parts: data.built, testing: data.testing, unknown: data.unknown }, r), missing, sources: sources.map(({ n, title, url, kind }: Source) => ({ n, title, url, kind })) } satisfies Omit<SheetReport, "date" | "model" | "usd"> };
     },
   },
 };

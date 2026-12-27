@@ -212,3 +212,16 @@ export function rightPages(parts: Part[], name: string, max: number): { parts: P
 
 /** Hides anything that looks like a serial number or a key. */
 export const hideSerials = (s: string) => s.replace(/\b[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8}){2,}\b/gi, (m) => (/\d/.test(m) ? "[hidden]" : m)).replace(/\b(?:sk-|tvly-|gh[pousr]_|github_pat_)[\w-]{8,}/g, "[hidden]");
+
+/** Numbers with a unit that no source gives are taken out, so a made-up one can't pass for a fact. */
+export function noInvented(text: string, known: string) {
+  const flat = (s: string) => s.replace(/[−–]/g, "-").replace(/\s+/g, "").toLowerCase();
+  const have = flat(known);
+  return text.replace(/(?<![\w.])[-+−–±~]?\d+(?:[.,]\d+)?(?:\s*(?:-|–|to)\s*[-+]?\d+(?:[.,]\d+)?)?\s*(?:ms|milliseconds?|seconds?|sec|s|k?hz|db(?:fs)?|%|:\s*1|samples?)(?![\w])/gi, (m) => {
+    const bare = flat(m).replace(/^[+±~]/, "");
+    if (/^-?0(?:\.0+)?(?:db|dbfs|%|ms|s)$|^100%$/.test(bare)) return m;
+    // "10 ms" isn't backed up by "110 ms".
+    const at = have.indexOf(bare);
+    return at >= 0 && !/[\d.]/.test(have[at - 1] ?? "") ? m : "(set by testing)";
+  }).replace(/(\(set by testing\))(?:\s*(?:,|to|or|and|-)?\s*\(set by testing\))+/g, "$1");
+}

@@ -101,6 +101,10 @@ try {
   assert.equal(sh.parts[0].proofs.length, 1);
   assert.equal(sh.parts[1].proofs.length, 0);
   assert.ok(web.searches.slice(-2).every((x) => !/squish|example audio/i.test(x.query)));
+  assert.deepEqual(sh.parts[0].steps, ["Compute the level in decibels.", "Use a (set by testing) attack."], "a made-up number or a preset got in");
+  assert.deepEqual(sh.testing.map((x) => x.what), ["How fast it grabs the sound, and how fast it lets go.", "The knee"]);
+  assert.match(sh.missing.join(), /No range was found for this main control: Ratio/);
+  assert.doesNotMatch(miss, /Its plugin formats/);
   assert.deepEqual(sh.path, [{ text: "Input to detector", fact: 0 }, { text: "Meter reads the gain cell" }]);
   check("a build sheet plans every control, and asks again for one Claude left out");
 

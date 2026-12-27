@@ -58,6 +58,8 @@ interface Finished {
 export interface PluginReport extends Finished {
   type: "plugin";
   maker: string;
+  /** Set when this is one module of a bigger plugin. */
+  module?: string;
   manual?: SourceInfo;
   product?: string;
   controls: Control[];
@@ -88,8 +90,10 @@ export interface ControlPlan {
   hemName?: string;
   /** Our own names for the choices in a menu or mode, or empty when there are none. */
   hemChoices?: string;
-  hemStart: string;
-  startWhy: string;
+  /** The usual range, for a shared control whose range nobody gives. */
+  range?: string;
+  /** The setting that changes the sound the least, for a control whose start isn't in the manual. */
+  start?: string;
   build: string;
   test: string;
 }
@@ -112,7 +116,8 @@ export interface SheetReport extends Finished {
   /** `fact` is a place in the plugin report's facts. Without one, the step is a guess. */
   path: { text: string; fact?: number }[];
   parts: BuildPart[];
-  assumed: { what: string; value: string; why: string; check: string }[];
+  /** What nobody publishes. It gets no number, only a way to find one. */
+  testing?: { what: string; check: string }[];
   unknown: { what: string; check: string }[];
 }
 /** The answer to an everyday question. The first point is the short answer. */

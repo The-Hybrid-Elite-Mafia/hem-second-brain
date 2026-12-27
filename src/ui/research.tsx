@@ -422,7 +422,6 @@ function Finished({ job, report: r }: { job: JobView; report: Report }) {
       () => ui.say("The browser didn't allow copying. Save it as a note and copy it from there."),
     );
   const gaps = gapsIn(r.type === "plugin" ? r : { controls: [] });
-  const names = (l: { name: string }[]) => `${l.slice(0, 12).map((c) => c.name).join(", ")}${l.length > 12 ? `, and ${l.length - 12} more` : ""}`;
   const makeSheet = () =>
     void tryIt(ui, async () => {
       const id = await research.act(researchApi.start({ type: "sheet", text: r.title, from: job.id }));
@@ -456,10 +455,7 @@ function Finished({ job, report: r }: { job: JobView; report: Report }) {
                 ? ui.open({
                     title: "This report has gaps",
                     body: (
-                      <Confirm text={`${r.controls.length < 2 ? `Only ${r.controls.length} control was found. ` : ""}${gapWords(gaps)} A build sheet made from this would be full of guesses.`} yes="Make it anyway" run={makeSheet}>
-                        {gaps.noRange.length > 0 && <p className="text-quiet">No range: {names(gaps.noRange)}.</p>}
-                        {gaps.noStart.length > 0 && <p className="text-quiet">No default: {names(gaps.noStart)}.</p>}
-                      </Confirm>
+                      <Confirm text={`${gapWords(gaps)} The build sheet can still be made, but that has to be set by testing.`} yes="Make it anyway" run={makeSheet} />
                     ),
                   })
                 : makeSheet()

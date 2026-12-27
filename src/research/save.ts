@@ -93,10 +93,22 @@ export async function saveAnswer(vault: Vault, r: AnswerReport, now = new Date()
   return vault.create(placeFor("research", title, now).folder, title, `${head}\n# ${title}\n\n${r.title === title ? "" : `**Question:** ${esc(r.title)}\n\n`}${markdownOf(r)}`);
 }
 
+/** The build sheet with this name in this folder. A name that was taken elsewhere has a number after it. */
+const sheetNamed = (vault: Vault, folder: string, name: string) =>
+  vault.notes.find((e) => folderOf(e.path) === folder && e.tags.includes("build-sheet") && (e.title === name || (e.title.startsWith(`${name} `) && /^\d+$/.test(e.title.slice(name.length + 1)))));
+/** A new sheet goes in the old one's note, so there is only one. The old text stays under Older versions. */
+async function replaceSheet(vault: Vault, had: Entry, r: SheetReport, body: string, fields: Fields = {}) {
+  await vault.change(had.path, `${putAll(splitNote(had.text).head, { source_urls: sourceList(r), ...fields })}\n# ${had.title}\n\n${body}`);
+  return had.path;
+}
+
 /** The sheet gets a note of its own beside the plugin note, and the plugin note gets a link to it. */
 export async function saveSheet(vault: Vault, r: SheetReport, now = new Date()): Promise<string> {
   const plugin = noteFor(vault, r.plugin)?.path ?? (await savePlugin(vault, r.plugin, changesFor(r.plugin), now));
-  const title = vault.freeName(`${titleOf(plugin).slice(0, 90)} - HEM build sheet`);
+  const name = `${titleOf(plugin).slice(0, 90)} - HEM build sheet`;
+  const had = sheetNamed(vault, folderOf(plugin), name);
+  if (had) return replaceSheet(vault, had, r, `Made from [[${titleOf(plugin)}]].\n\n${markdownOf(r)}`);
+  const title = vault.freeName(name);
   let { head } = splitNote(fillTemplate(template("research", now), title, now, {}));
   head = putAll(head, { proof: "sourced", tags: ["build-sheet"], source_urls: sourceList(r) });
   const path = await vault.create(folderOf(plugin), title, `${head}\n# ${title}\n\nMade from [[${titleOf(plugin)}]].\n\n${markdownOf(r)}`);
@@ -112,18 +124,28 @@ export async function saveSheet(vault: Vault, r: SheetReport, now = new Date()):
 export const cloneNote = (vault: Vault, job: string): Entry | undefined => vault.notes.find((e) => e.fields.research_id === job);
 
 /** Every part of a clone goes in the private folder, as a note of its own, and nowhere else. */
-export async function saveClone(vault: Vault, r: Report, job: { id: string; from?: string }, now = new Date()): Promise<string> {
+export async function saveClone(vault: Vault, r: Report, job: { id: string; from?: string }, now = new Date(), before: string[] = []): Promise<string> {
   const had = cloneNote(vault, job.id);
   if (had) return had.path;
   const of = r.type === "sheet" ? r.plugin.title : r.title;
   const study = r.type === "plugin";
-  const title = vault.freeName(`${safeName(of, 90) || "Clone"} - ${study ? "study" : "HEM build sheet"}`);
+  const name = `${safeName(of, 90) || "Clone"} - ${study ? "study" : "HEM build sheet"}`;
+  const from = job.from && cloneNote(vault, job.from);
+  const made = from ? `Made from [[${from.title}]].\n\n` : "";
+  if (r.type === "sheet") {
+    // The sheets made before this one from the same study. The name is for one whose job was removed.
+    const old = before.map((id) => cloneNote(vault, id)).find((e) => e) ?? sheetNamed(vault, PRIVATE, name);
+    if (old) {
+      const link = /^\*\*Finished build[^\n]*:\*\* (?!not built yet)([^\n]+)$/m.exec(old.text)?.[1];
+      return replaceSheet(vault, old, r, `${made}${NOT_BUILT}${link ? `**Finished build, from an older sheet:** ${link}\n\n` : ""}${markdownOf(r)}`, { research_id: job.id });
+    }
+  }
+  const title = vault.freeName(name);
   let { head } = splitNote(fillTemplate(template("research", now), title, now, {}));
   head = putAll(head, { proof: "sourced", ai_access: "never", tags: ["clone", ...(study ? [] : ["build-sheet"])], source_urls: sourceList(r), research_id: job.id });
-  const from = job.from && cloneNote(vault, job.from);
-  const top = study ? "" : `${from ? `Made from [[${from.title}]].\n\n` : ""}**Finished build:** not built yet. The download link goes here.\n\n`;
-  return vault.create(PRIVATE, title, `${head}\n# ${title}\n\n${top}${markdownOf(r)}`);
+  return vault.create(PRIVATE, title, `${head}\n# ${title}\n\n${study ? "" : made + NOT_BUILT}${markdownOf(r)}`);
 }
+const NOT_BUILT = "**Finished build:** not built yet. The download link goes here.\n\n";
 
 const SMALL = new Set("the a an and or but with when what why how does did not for from that this then than into onto over under have has had get got its it's are was were will would can can't could should there their they them you your mine about after before every some any all just very also plugin plugins daw help fix problem issue".split(" "));
 const wordsOf = (s: string) => [...new Set(s.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.-]+/gu) ?? [])].filter((w) => w.length > 2 && !SMALL.has(w));

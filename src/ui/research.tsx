@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { type Change, changesFor, noteFor, cloneNote, privateParts, relatedNotes, saveAnswer, saveClone, saveProblem, saveSheet, savePlugin } from "../research/save";
 import { copyText, markdownOf } from "../research/markdown";
 import { gapsIn, gapWords } from "../research/gaps";
-import { busy, type Research, researchApi } from "../research/store";
+import { problemsOf } from "../research/check";
+import { busy, newerThan, otherSheets, type Research, researchApi, sheetFor } from "../research/store";
 import { CLONE_KINDS, type JobView, type Report } from "../research/types";
 import { PRIVATE } from "../vault/private";
 import { api } from "../sync/api";
@@ -21,6 +22,7 @@ export const useResearch = () => {
 const money = (n: number) => `$${n.toFixed(2)}`;
 export const jobRoute = (id: string): Route => `research/${id}`;
 const NAMES = { plugin: "Plugin research", problem: "Problem", question: "Question", sheet: "Build sheet", clone: "Clone" } as const;
+const stateOf = (j: JobView) => (j.state === "done" && j.ready === false ? "Not ready to build" : STATE[j.state]);
 const nameOf = (j: JobView) => (j.clone && j.type !== "clone" ? `Clone: ${j.type === "sheet" ? "build sheet" : "study"}` : NAMES[j.type]);
 const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { month: "long", day: "numeric" });
 
@@ -40,17 +42,21 @@ let keeping = Promise.resolve();
 /** Puts every finished clone in the private folder, once, whichever device sees it first. */
 export function keepClones(ui: UI, jobs: JobView[]) {
   // Oldest first, so a build sheet can link to its study.
-  const list = jobs.filter((j) => j.clone && j.state === "done" && !j.saved && !gaveUp.has(j.id)).reverse();
+  // A sheet that fails the check isn't put away as if it were finished, and an old one never goes over a newer one.
+  const list = jobs.filter((j) => j.clone && j.state === "done" && j.ready !== false && !newerThan(jobs, j) && !j.saved && !gaveUp.has(j.id)).reverse();
   if (!list.length) return keeping;
   return (keeping = keeping.then(async () => {
     for (const j of list) {
       if (gaveUp.has(j.id)) continue;
+      const others = otherSheets(jobs, j);
+      // The note this one goes into is on another device and hasn't arrived here yet. Saving now would make a second one.
+      if (jobs.some((x) => others.includes(x.id) && x.saved) && !others.some((id) => cloneNote(ui.vault, id))) continue;
       // One try each time the app is open. The button on its page is still there.
       gaveUp.add(j.id);
       try {
         const { report } = await ui.research.open(j.id);
         if (!report || !(await researchApi.saved(j.id, true)) || cloneNote(ui.vault, j.id)) continue;
-        if (await ui.attempt(async () => void (await saveClone(ui.vault, report, j)))) ui.say(`Saved in ${PRIVATE}: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
+        if (await ui.attempt(async () => void (await saveClone(ui.vault, report, j, undefined, others)))) ui.say(`Saved in ${PRIVATE}: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
         else await researchApi.saved(j.id, false);
       } catch {
         // No connection, or he removed it just now.
@@ -273,7 +279,7 @@ export function JobList({ current }: { current?: string }) {
               <span className="min-w-0 flex-1 py-1">
                 <span className="line-clamp-2 break-words">{j.text}</span>
                 <span className="block text-sm text-quiet">
-                  {nameOf(j)}. {STATE[j.state]}
+                  {nameOf(j)}. {stateOf(j)}
                 </span>
               </span>
             </RowButton>
@@ -464,7 +470,14 @@ function Finished({ job, report: r }: { job: JobView; report: Report }) {
   const research = useResearch();
   const [copied, setCopied] = useState(false);
   const body = useMemo(() => markdownOf(r), [r]);
-  const sheet = research.view.jobs.find((x) => x.type === "sheet" && x.from === job.id && !["failed", "stopped"].includes(x.state));
+  const { jobs, usage } = research.view;
+  // The study this page is about, and its build sheets.
+  const study = r.type === "plugin" ? r : r.type === "sheet" ? r.plugin : undefined;
+  const studyId = r.type === "sheet" ? job.from : job.id;
+  const { making, sheet } = sheetFor(jobs, studyId);
+  const newer = newerThan(jobs, job);
+  const problems = useMemo(() => problemsOf(r), [r]);
+  const canMake = Boolean(study?.controls.length) && (r.type === "plugin" || jobs.some((x) => x.id === studyId));
   const copy = () =>
     navigator.clipboard.writeText(copyText(r)).then(
       () => {
@@ -473,12 +486,20 @@ function Finished({ job, report: r }: { job: JobView; report: Report }) {
       },
       () => ui.say("The browser didn't allow copying. Save it as a note and copy it from there."),
     );
-  const gaps = gapsIn(r.type === "plugin" ? r : { controls: [] });
+  const gaps = gapsIn(study ?? { controls: [] });
   const makeSheet = () =>
     void tryIt(ui, async () => {
-      const id = await research.act(researchApi.start({ type: "sheet", text: r.title, from: job.id, ...(job.clone && { clone: true }) }));
+      const id = await research.act(researchApi.start({ type: "sheet", text: study!.title, from: studyId, ...((job.clone || jobs.find((x) => x.id === studyId)?.clone) && { clone: true }) }));
       ui.go(jobRoute(id));
     });
+  const ask = () =>
+    gaps.thin
+      ? ui.open({
+          title: "This report has gaps",
+          body: <Confirm text={`${gapWords(gaps)} The build sheet can still be made, but that has to be set by testing.`} yes="Make it anyway" run={makeSheet} />,
+        })
+      : makeSheet();
+  const price = usage && (usage.average.sheet.count ? `about ${money(usage.average.sheet.usd)}, your average so far. Extra repairs can make it more` : `about ${usage.guess.sheet}. That's a guess until the first one is done`);
   const saved = (path: string) => {
     ui.say(`Saved: ${titleOf(path)}`);
     ui.go(noteRoute(path));
@@ -487,7 +508,7 @@ function Finished({ job, report: r }: { job: JobView; report: Report }) {
   const save = () => {
     if (kept) return ui.go(noteRoute(kept.path));
     if (job.clone) return void ui.attempt(async () => {
-      saved(await saveClone(ui.vault, r, job));
+      saved(await saveClone(ui.vault, r, job, undefined, otherSheets(jobs, job)));
       void researchApi.saved(job.id, true).catch(() => undefined);
     });
     if (r.type === "plugin") return ui.open({ title: "Save as plugin note", side: "full", body: <SaveReview report={r} done={saved} /> });
@@ -495,38 +516,62 @@ function Finished({ job, report: r }: { job: JobView; report: Report }) {
   };
   return (
     <>
+      {newer && (
+        <div role="note" className="flex flex-col gap-3">
+          <p>A newer build sheet took this one's place. This is the old one.</p>
+          <BoxButton className="!border-gold" onClick={() => ui.go(jobRoute(newer.id))}>
+            <Hammer size={18} aria-hidden className="text-gold" /> OPEN THE NEW BUILD SHEET
+          </BoxButton>
+        </div>
+      )}
+      {!newer && problems.length > 0 && (
+        <div role="alert" className="flex items-start gap-2">
+          <CircleAlert size={20} aria-hidden className="mt-1 shrink-0 text-gold" />
+          <p>
+            <span className="font-semibold">Not ready to build.</span> This sheet fails the check in {problems.length} {problems.length === 1 ? "place" : "places"}. Each one is listed at the top of the sheet.
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap gap-3">
-        <GoldButton className="flex-1 basis-40" onClick={save}>
+        {!newer && <GoldButton className="flex-1 basis-40" onClick={save}>
           {job.clone ? <Lock size={18} aria-hidden /> : <Save size={18} aria-hidden />} {job.clone ? (kept ? "Open my private note" : "Save in my private folder") : r.type === "plugin" ? "Save as plugin note" : r.type === "sheet" ? "Save with the plugin note" : r.type === "question" ? "Save as a note" : "Save as problem note"}
-        </GoldButton>
+        </GoldButton>}
         <BoxButton className="flex-1 basis-40" onClick={() => void copy()}>
           {copied ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />} {copied ? "Copied" : r.type === "sheet" || r.type === "clone" ? "Copy the whole sheet" : r.type === "question" ? "Copy the answer" : "Copy the whole report"}
         </BoxButton>
       </div>
-      {job.clone && !kept && job.saved && <p role="note">Another of your devices saved this one. It shows up here after the next sync.</p>}
+      {job.clone && !kept && !newer && job.saved && <p role="note">Another of your devices saved this one. It shows up here after the next sync.</p>}
       {job.clone && r.type === "plugin" && (
-        <p role="note">{sheet ? (busy(sheet) ? "The study is done. The build sheet is being written now." : "The study and the build sheet are both done.") : "The study is done. The build sheet isn't made yet. Tap the button below when you want it."}</p>
+        <p role="note">{making ? "The study is done. The build sheet is being written now." : sheet ? (sheet.ready === false ? "The study is done. The build sheet isn't." : "The study and the build sheet are both done.") : "The study is done. The build sheet isn't made yet. Tap the button below when you want it."}</p>
       )}
-      {r.type === "plugin" && r.controls.length > 0 && (
-        <BoxButton
-          className="!border-gold"
-          onClick={() =>
-            sheet
-              ? ui.go(jobRoute(sheet.id))
-              : gaps.thin
-                ? ui.open({
-                    title: "This report has gaps",
-                    body: (
-                      <Confirm text={`${gapWords(gaps)} The build sheet can still be made, but that has to be set by testing.`} yes="Make it anyway" run={makeSheet} />
-                    ),
-                  })
-                : makeSheet()
-          }
-        >
-          <Hammer size={18} aria-hidden className="text-gold" /> {sheet ? "OPEN MY BUILD SHEET" : "MAKE MY BUILD SHEET"}
+      {r.type === "plugin" && !making && sheet?.ready === false && (
+        <p role="alert" className="flex items-start gap-2">
+          <CircleAlert size={20} aria-hidden className="mt-1 shrink-0 text-gold" />
+          <span>The build sheet you have fails the check, so it's not ready to build from. Make a new one below.</span>
+        </p>
+      )}
+      {r.type === "plugin" && (making ?? sheet) && (
+        <BoxButton className="!border-gold" onClick={() => ui.go(jobRoute((making ?? sheet)!.id))}>
+          <Hammer size={18} aria-hidden className="text-gold" /> {making ? "SEE THE NEW BUILD SHEET BEING MADE" : sheet!.ready === false ? "OPEN THE OLD BUILD SHEET" : "OPEN MY BUILD SHEET"}
         </BoxButton>
       )}
-      {r.type === "plugin" && r.controls.length > 0 && !sheet && research.view.usage && <p className="text-quiet">A build sheet should cost about {research.view.usage.average.sheet.count ? money(research.view.usage.average.sheet.usd) : `${research.view.usage.guess.sheet}. That's a guess until the first one is done`}.</p>}
+      {r.type === "sheet" && making && !newer && (
+        <BoxButton className="!border-gold" onClick={() => ui.go(jobRoute(making.id))}>
+          <Hammer size={18} aria-hidden className="text-gold" /> SEE THE NEW BUILD SHEET BEING MADE
+        </BoxButton>
+      )}
+      {canMake && !making && !newer && (
+        <div className="flex flex-col gap-2">
+          <BoxButton className="!border-gold" onClick={ask}>
+            <Hammer size={18} aria-hidden className="text-gold" /> {sheet ? "MAKE A NEW BUILD SHEET" : "MAKE MY BUILD SHEET"}
+          </BoxButton>
+          {price && (
+            <p className="text-quiet">
+              Cost: {price}. It uses the research you already paid for, and stops at {money(usage!.jobCap)}.{sheet && " The new one takes the old one's place once it passes the check."}
+            </p>
+          )}
+        </div>
+      )}
       {r.type === "plugin" && r.controls.length > 0 && gaps.thin && (
         <p role="note" className="flex items-start gap-2">
           <CircleAlert size={20} aria-hidden className="mt-1 shrink-0 text-gold" /> <span>Too thin to build from yet. {gapWords(gaps)}</span>

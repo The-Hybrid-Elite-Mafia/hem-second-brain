@@ -34,7 +34,7 @@ const wrap = (title, body) => `<!doctype html><html><head><title>${title}</title
 const talk = "<p>This made-up page explains Suite 3 by Example Audio in many made-up words, so it is long enough to count.</p>".repeat(4);
 export const SUITE = {
   "/docs/suite3/": wrap("Suite 3 user manual", talk),
-  "/docs/suite3/gate/": wrap("Gate", `${talk}<h2>Floor</h2><p>Sets how far quiet parts are turned down.</p><p>Range: -80 dB to 0 dB.</p><p>Default: -20 dB.</p><h2>Hold</h2><p>Keeps the gate open for a moment.</p><p>Range: 0 ms to 500 ms. Default: 50 ms.</p>`),
+  "/docs/suite3/gate/": wrap("Gate", `${talk}<h2>Hushfold</h2><p>Sets how far quiet parts are turned down.</p><p>Range: -80 dB to 0 dB.</p><p>Default: -20 dB.</p><h2>Hold</h2><p>Keeps the gate open for a moment.</p><p>Range: 0 ms to 500 ms. Default: 50 ms.</p>`),
   "/docs/suite3/echo/": wrap("Echo", `${talk}<h2>Time</h2><p>Sets the time between the repeats.</p>`),
   "/docs/suite3/global/": wrap("Global controls", `${talk}<p>Output: the level coming out, from -60 dB to 10 dB (default 0 dB).</p>`),
 };
@@ -96,9 +96,9 @@ export async function startWeb(port) {
       return at("Gate") < 0 ? { bundle: false, modules: [], shared: [] } : { bundle: true, modules: [{ name: "Gate", what: "Turns quiet parts down", pages: [at("Gate")] }, { name: "Echo", what: "Adds repeats", pages: [at("Echo")] }, { name: "Invented", what: "Not there", pages: [at("Echo"), 99] }], shared: [at("Global controls")] };
     }
     if (/List every control and every readout of the "Gate" module/.test(q))
-      return { controls: [control("Floor", "knob", "Sets how far quiet parts are turned down.", "-80 dB to 0 dB", "", ["Sets how far quiet parts are turned down. Range: -80 dB to 0 dB."]), control("Output", "slider", "The level coming out.", "-60 dB to 10 dB", "0 dB", ["Output: the level coming out, from -60 dB to 10 dB (default 0 dB)."], { section: "Shared" })] };
+      return { controls: [control("Hushfold", "knob", "Sets how far quiet parts are turned down.", "-80 dB to 0 dB", "", ["Sets how far quiet parts are turned down. Range: -80 dB to 0 dB."]), control("Output", "slider", "The level coming out.", "-60 dB to 10 dB", "0 dB", ["Output: the level coming out, from -60 dB to 10 dB (default 0 dB)."], { section: "Shared" })] };
     if (/List every control and every readout of the "Echo" module/.test(q)) return { controls: [control("Time", "knob", "Sets the time between the repeats.", "", "", ["Sets the time between the repeats."]), control("Output", "slider", "The level coming out.", "", "", ["Output: the level coming out"], { section: "Shared" })] };
-    if (/NOT on the list/.test(q) && /the "Gate" module/.test(q)) return { controls: [control("Hold", "knob", "Keeps the gate open for a moment.", "0 ms to 500 ms", "50 ms", ["Keeps the gate open for a moment. Range: 0 ms to 500 ms. Default: 50 ms."]), control("Floor", "knob", "changed", "-90 dB to 0 dB", "-20 dB", ["Range: -80 dB to 0 dB. Default: -20 dB."])] };
+    if (/NOT on the list/.test(q) && /the "Gate" module/.test(q)) return { controls: [control("Hold", "knob", "Keeps the gate open for a moment.", "0 ms to 500 ms", "50 ms", ["Keeps the gate open for a moment. Range: 0 ms to 500 ms. Default: 50 ms."]), control("Hushfold", "knob", "changed", "-90 dB to 0 dB", "-20 dB", ["Range: -80 dB to 0 dB. Default: -20 dB."])] };
     if (/NOT on the list/.test(q) && /the "Echo" module/.test(q)) return { controls: [] };
     if (/collect everything these pages say about the "/.test(q)) return { facts: [], fields: [], videos: [] };
     if (/would find the answer/.test(q)) return { queries: ["squish 7 latency"] };
@@ -146,9 +146,9 @@ export async function startWeb(port) {
     const listed = () => [...(/<settled>([\s\S]*?)<\/settled>/.exec(q)?.[1] ?? "").matchAll(/^C(\d+) \|/gm)].map((m) => Number(m[1]));
     if (/Split the audio engine/.test(q)) {
       const all = [...q.split("none left out:")[1].split("\n")[0].matchAll(/C(\d+)/g)].map((m) => Number(m[1]));
-      return { parts: [{ name: "Level detector", controls: [1, 2], query: "feed-forward compressor smoothed level decibels method" }, { name: "Metering", controls: [3], query: "gain reduction meter method" }], names: ["Squish Junior", "Made Up Name"], controls: all.map((n) => ({ control: n, hemName: ["Threshold", "Pressure"][n - 1] ?? `Own name ${n}`, hemChoices: "", range: "", start: n === 2 ? "2:1" : "-5 dB" })) };
+      return { parts: [{ name: "Level detector", controls: [1, 2], query: "feed-forward compressor smoothed level decibels method" }, { name: "Metering", controls: [3], query: "gain reduction meter method" }], names: ["Squish Junior", "Made Up Name"], controls: all.map((n) => ({ control: n, special: n === 1, hemName: "Hushfold", hemChoices: "", range: "", start: n === 2 ? "2:1" : "-5 dB" })) };
     }
-    if (/need a new HEM name/.test(q)) return { names: [{ control: 1, hemName: w.stubborn ? "Threshold" : "Trigger Level" }] };
+    if (/need a new name of our own/.test(q)) return { names: [{ control: 1, hemName: w.stubborn ? "Hushfold" : "Quiet Depth" }] };
     // This draft has mistakes in it on purpose: a control in two places and a second name.
     if (/The parts to build/.test(q)) return { parts: [{ name: "Level detector", controls: [1, 2, 78], method: "Feed-forward compression", steps: ["Compute the level in decibels.", "Use a 10 ms attack.", "Load the presets.", "Own label: 'Bite'."], proofs: [{ source: 1, quote: "A feed-forward compressor computes gain from a smoothed level in decibels." }] }, { name: "Metering", controls: [3], method: "Peak hold", steps: ["Read the gain."], proofs: [] }], path: [{ text: "Input to detector", fact: 0, controls: listed() }, { text: "Meter reads the gain cell", fact: null, controls: [2] }], testing: [{ what: "The knee", check: "Play a burst and look" }, { what: "Which presets to add", check: "none" }], unknown: [{ what: "The exact knee", check: "Compare by ear on drums" }] };
     if (/Plan these controls/.test(q)) {
@@ -158,7 +158,7 @@ export async function startWeb(port) {
       return { plans: give.map((n) => ({ control: n, build: w.brand ? `Works like Example Audio Squish 7 for C${n}` : `Build of C${n}`, test: `Test of C${n}` })) };
     }
     if (/This is a finished build sheet/.test(q)) {
-      if (w.messy) return { fixes: [], places: [], unsettled: ["Two dry signals."] };
+      if (w.messy && (w.messy === true || w.messy--)) return { fixes: [], places: [], unsettled: ["Two dry signals."] };
       const said = q.split("The app already found these:")[1] ?? "";
       return { fixes: [...(/"Bite"/.test(said) ? [{ where: "step", number: 1, step: 3, text: "C1 sets the level." }] : []), { where: "build", number: 99, step: 0, text: "Not a control" }], places: /more than one place/.test(said) ? [{ control: 2, step: 1 }] : [], unsettled: [] };
     }

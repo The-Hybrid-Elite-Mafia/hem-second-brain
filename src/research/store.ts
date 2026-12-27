@@ -25,6 +25,19 @@ export interface ResearchView {
   trouble?: string;
 }
 export const busy = (j: JobView) => j.state === "waiting" || j.state === "working";
+const sheetsOf = (jobs: JobView[], study?: string) => jobs.filter((j) => study && j.type === "sheet" && j.from === study).sort((a, b) => b.created - a.created);
+/** The sheet that counts for a study, by the same rule as the server, and one that is being made right now. */
+export function sheetFor(jobs: JobView[], study?: string) {
+  const all = sheetsOf(jobs, study);
+  const done = all.filter((j) => j.state === "done");
+  return { making: all.find(busy), sheet: done.find((j) => j.ready !== false) ?? done[0] };
+}
+/** The newer good sheet that took this one's place. */
+export function newerThan(jobs: JobView[], j: JobView) {
+  const { sheet } = j.type === "sheet" ? sheetFor(jobs, j.from) : {};
+  return sheet && sheet.id !== j.id && sheet.ready !== false && sheet.created > j.created ? sheet : undefined;
+}
+export const otherSheets = (jobs: JobView[], j: JobView) => sheetsOf(jobs, j.from).filter((x) => x.id !== j.id).map((x) => x.id);
 
 /** Follows the jobs that run on the server. The work goes on there with the app closed; this only looks. */
 export class Research {

@@ -322,7 +322,7 @@ export function App() {
     sync.onMoved = (moves) => ui.moved(moves);
     research.onDone = (j) => {
       if (now.current.route === jobRoute(j.id)) return;
-      ui.say(j.state === "done" ? `Ready: ${j.text}` : j.state === "pick" ? `Which ${j.text} do you mean?` : `Research stopped: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
+      ui.say(j.state === "done" ? (j.ready === false ? `Finished, but it fails the check: ${j.text}` : `Ready: ${j.text}`) : j.state === "pick" ? `Which ${j.text} do you mean?` : `Research stopped: ${j.text}`, { label: "Open", run: () => ui.go(jobRoute(j.id)) });
     };
     let known = false;
     research.onList = (jobs) => {

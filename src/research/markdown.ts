@@ -1,5 +1,5 @@
 // Turns a finished piece of research into the text of a note. What's on screen, what's saved and what's copied are the same words.
-import { builtOf, checkSheet, hasSidechain, namer } from "./check";
+import { builtOf, hasSidechain, namer, problemsOf } from "./check";
 import { forBuilding, gapsIn, gapWords, idleAt, isMeter, leftOff, missingOf, NOT_FOR_BUILDING, type Setting } from "./gaps";
 import type { AnswerReport, CloneReport, Control, Fact, Mark, PluginReport, ProblemReport, Proof, Report, SheetReport, SourceInfo, Topic } from "./types";
 
@@ -205,7 +205,7 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
   /** Plan text, with every control under its one name. */
   const say = (t: string) => esc(named(t));
   const label = (i: number) => `C${i + 1} ${esc(r.plans[i]?.hemName || p.controls[i]!.name)}`;
-  const problems = [...checkSheet(r), ...(r.unsettled ?? [])];
+  const problems = problemsOf(r);
   // Every guess gets its number here first, so the rest of the sheet can point at it.
   const guessedControls = new Map(built.flatMap(({ c, i }) => (c.mark === "guess" ? [[i, assume(`C${i + 1} ${esc(c.name)}: what the report says about it comes from someone else, not the maker. ${notes.ref(c.proof)}`)] as const] : [])));
   for (const f of p.facts) if (f.mark === "guess" && forBuilding(f)) assume(`${stop(esc(f.text))} Someone says this, but it isn't from the maker and nobody measured it. ${notes.ref(f.proof)}`);
@@ -237,10 +237,10 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
         .map(({ c, i, set }) => {
           const plan = r.plans[i]!;
           const none = "not worked out. Do this before building.";
-          const own = plan.hemName ? `**HEM name: ${esc(plan.hemName)}**` : "**HEM name: ask Steven**";
+          const own = plan.hemName ? `**${esc(plan.hemName)}**${plan.special ? " (our own name, because the maker made up theirs)" : ""}` : "**Name: ask Steven**";
           const ours = isMeter(c) ? " Nothing to set. It shows the real value." : `${show("Range", set.range, c.mark === "guess" ? "from the ASSUMED list" : "the same as the original")}${show("Starts at", set.start, "where the original starts")}`;
           const at = r.path.findIndex((x) => x.controls?.includes(i)) + 1;
-          return `- [ ] **C${i + 1}** ${own}${plan.hemChoices ? `\n  - HEM names for the choices: ${stop(esc(plan.hemChoices))}` : ""}\n  - In the original: ${controlLine(c, notes.ref, guessedControls.get(i) ?? MARKS[c.mark])}\n  - Ours:${ours}${at ? `\n  - Place: step ${at} of the signal path.` : ""}\n  - Build: ${stop(say(plan.build)) || none}\n  - Test: ${stop(say(plan.test)) || none}`;
+          return `- [ ] **C${i + 1}** ${own}${plan.hemChoices ? `\n  - Our names for the choices: ${stop(esc(plan.hemChoices))}` : ""}\n  - In the original: ${controlLine(c, notes.ref, guessedControls.get(i) ?? MARKS[c.mark])}\n  - Ours:${ours}${at ? `\n  - Place: step ${at} of the signal path.` : ""}\n  - Build: ${stop(say(plan.build)) || none}\n  - Test: ${stop(say(plan.test)) || none}`;
         })
         .join("\n")}`,
   );
@@ -268,10 +268,10 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
     section(
       "Rules",
       bullets([
-        `Our own names, our own layout and look, our own code. Never use the names, logo, artwork, layout, presets or code of ${esc(p.maker || "the other company")}, not in the plugin, the code, the parameter list, the file names or the repo.`,
-        "Every control below has one HEM name. Use that one everywhere, on the screen and in the code. The original's word is only there so the research can be looked up.",
+        `Our own plugin name, our own layout and look, our own code. Never use the plugin name, made-up feature names, logo, artwork, layout, presets or code of ${esc(p.maker || "the other company")}, not in the plugin, the code, the parameter list, the file names or the repo.`,
+        "Only the plugin itself gets a HEM name. Knobs keep the normal names every producer knows, such as Threshold, Cutoff and Mix. A name its maker made up is swapped for one of ours. Use the name below everywhere, on the screen and in the code.",
         "The look is HEM's own. Don't copy the original's layout, colors, graphics or screen shapes, and don't work from pictures of it. Show Steven the layout before you finish it.",
-        "Same job, same controls, same behavior as the original, as if it was downloaded from the maker. Only the name, the look and the code are ours, and the code is written from scratch.",
+        "Same job, same controls, same behavior as the original, as if it was downloaded from the maker. Only the plugin's name, the look and the code are ours, and the code is written from scratch.",
         "No presets. Not theirs, not ours, no preset menu, no preset files and no suggested settings. Steven does that later as a separate job.",
         "The plugin still remembers every knob position when a song is saved and opened again. That isn't a preset, and it has to work.",
         "Never take their plugin apart: no decompiling, no opening its files. Listen, measure and read only.",
@@ -341,7 +341,7 @@ export function sheetMarkdown(r: SheetReport, o: { prefix?: string } = {}) {
         `Go through "Set by testing" and move ours until both act the same. Write down the numbers you ended with.`,
         "Print both versions of the vocal. Steven listens blind, without knowing which is which.",
         "Only listen and measure. Never open its files or take it apart.",
-      ].map((t, i) => `${i + 1}. ${t}`).join("\n")}\n\n**If he doesn't:** check ours against what the manual says it does, and tell Steven it was never compared with the original.\n\n${bullets(built.filter(({ c }) => c.mark === "maker" && c.what).map(({ c, i }) => `${label(i)} (${esc(c.name)} in the original): the manual says it does this: ${stop(esc(c.what))} ${notes.ref(c.proof)}`))}`,
+      ].map((t, i) => `${i + 1}. ${t}`).join("\n")}\n\n**If he doesn't:** check ours against what the manual says it does, and tell Steven it was never compared with the original.\n\n${bullets(built.filter(({ c }) => c.mark === "maker" && c.what).map(({ c, i }) => `${label(i)}${r.plans[i]?.hemName === c.name ? "" : ` (${esc(c.name)} in the original)`}: the manual says it does this: ${stop(esc(c.what))} ${notes.ref(c.proof)}`))}`,
     ),
     section("What we can't know from the outside", `Test these, and let Steven's ears decide.\n\n${bullets(r.unknown.map((u) => `${stop(say(u.what))} How to check: ${stop(say(u.check))}`)) || "- Nothing listed. Use \"Set by testing\"."}`),
     section("What the research couldn't find", bullets([...missingOf(p), ...r.missing].filter((m) => !NOT_FOR_BUILDING.test(m)).map(esc))),

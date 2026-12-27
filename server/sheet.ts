@@ -1,6 +1,7 @@
 import { gapsIn, gapWords, idleAt, isMeter, leftOff, missingOf, settingsFor } from "../src/research/gaps";
 import { forBuilding, NOT_FOR_BUILDING } from "../src/research/gaps";
-import { builtOf, checkSheet, hasSidechain } from "../src/research/check";
+import { builtOf, hasSidechain, problemsOf } from "../src/research/check";
+import { isNormal, normalNames } from "../src/research/names";
 import { amounts, noInvented } from "../src/research/numbers";
 import type { BuildPart, ControlPlan, PluginReport, SheetReport } from "../src/research/types";
 import { Trouble } from "./trouble";
@@ -16,20 +17,27 @@ interface Data {
   plans: ControlPlan[];
   asked: number;
   names: string[];
-  renamed?: boolean;
+  renamed?: number;
   checks?: number;
   unsettled?: string[];
+  /** The version with the fewest mistakes so far, in case a fix makes it worse. */
+  best?: { score: number; draft: Draft };
+  /** Why it had to stop fixing. */
+  stopped?: string;
 }
+type Draft = Pick<Data, "path" | "built" | "plans"> & { unsettled: string[] };
 type W = Work<Data>;
 
 const PAGE_MAX = 14_000;
 /** How many controls Claude plans in one go, so the answer never gets cut off. */
 const AT_ONCE = 40;
+/** How often Claude may read and repair a sheet before it is shown. */
+const TURNS = 4;
 
 const RULES_FOR_BUILD = `${RULES}
 
-You are planning a plugin for the producer's own brand, HEM. It does the same job as the plugin in the report, with the same controls, the same ranges and the same behavior. Only the name, the look and the code are his own, and the code is written from scratch.
-- It has its own name, layout, look and code, and its own name for every control, mode and menu choice. Never plan to use the other company's names, logo, artwork, layout, presets or code, and never plan to open up, decompile or copy their plugin.
+You are planning a plugin for the producer's own brand, HEM. It does the same job as the plugin in the report, with the same controls, the same ranges and the same behavior. Only the plugin's name, the look and the code are his own, and the code is written from scratch.
+- The plugin has its own name, layout, look and code. Its knobs keep their normal names, such as Threshold and Mix. Never plan to use the other company's names, logo, artwork, layout, presets or code, and never plan to open up, decompile or copy their plugin.
 - In everything you write, call their plugin "the original". Never write its name or its maker's name.
 - It's written in C++23 on his own Hybrid Core. No JUCE. VST3, and a standalone with ASIO.
 - No presets of any kind: no preset menu, no preset files, no suggested settings. Don't mention presets. The plugin still saves its knob positions with the song.
@@ -37,7 +45,7 @@ You are planning a plugin for the producer's own brand, HEM. It does the same jo
 - Build with published methods. What nobody has published is a guess, and has to be called one.
 - Never make up a number for how the original behaves. When a time, a level, a slope, a ratio or a frequency isn't in the report, write "set by testing" where the number would go.
 - The numbers the report does give are right. Never leave one out and never call one "set by testing".
-- In everything you write, call a control only by its number, such as C3. The app puts its HEM name in. Never give a control a name, a label or a nickname in the text.
+- In everything you write, call a control only by its number, such as C3. The app puts its name in. Never give a control a name, a label or a nickname in the text.
 - The app prints each control's range and start itself. Never write another one. "Neutral" for a mix knob is 100%, fully processed.
 - It's built as a plugin by itself. There is no rack, no chain of modules and no overview page. It's on when it opens.
 - Decide each thing once: one place in the signal path for each control, one method for each job. Say it the same way everywhere.
@@ -110,19 +118,41 @@ const live = (r: PluginReport) => {
   const off = leftOff(r);
   return r.controls.flatMap((c, i) => (off(c) ? [] : [i]));
 };
-/** Names that are missing, used twice, or too close to the original's. */
+/** Gives every control that has a normal name that name. The rest need one of ours. */
+function nameNormal(r: PluginReport, d: Data) {
+  const list = live(r).filter((i) => !d.plans[i]!.special).map((i) => ({ i, c: r.controls[i]! }));
+  for (const [i, name] of normalNames(list)) d.plans[i]!.hemName = name;
+}
+/** Controls whose maker made up the name, and that have no good one of ours yet: none, the maker's own, or one that is taken. */
 const badNames = (r: PluginReport, d: Data) =>
   live(r).filter((i, _, all) => {
-    const mine = plain(d.plans[i]?.hemName ?? "");
-    return !mine || mine === plain(r.controls[i]!.name) || borrowed(d.plans[i]!.hemName!, r) || all.some((j) => j < i && plain(d.plans[j]!.hemName ?? "") === mine);
+    if (!d.plans[i]!.special) return false;
+    const mine = plain(d.plans[i]!.hemName ?? "");
+    return !mine || mine === plain(r.controls[i]!.name) || borrowed(d.plans[i]!.hemName!, r) || all.some((j) => j !== i && (j < i || !d.plans[j]!.special) && plain(d.plans[j]!.hemName ?? "") === mine);
   });
+const sheetOf = (r: PluginReport, d: Data) => unbranded({ plans: d.plans, path: d.path, parts: d.built, testing: d.testing, unknown: d.unknown, unsettled: d.unsettled ?? [] }, r);
+const wrongIn = (r: PluginReport, d: Data) => problemsOf({ type: "sheet", plugin: r, ...sheetOf(r, d) } as SheetReport);
+
+/** A control with two places keeps the first. One with none goes where its part sits. Says which ones it moved. */
+function placeLoose(r: PluginReport, d: Data): number[] {
+  const moved: number[] = [];
+  for (const i of live(r)) {
+    const at = d.path.flatMap((s, k) => (s.controls?.includes(i) ? [k] : []));
+    const mates = d.built.filter((p) => p.controls.includes(i)).flatMap((p) => p.controls);
+    const to = at[0] ?? d.path.findIndex((s) => s.controls?.some((n) => mates.includes(n)));
+    if (at.length === 1 || to < 0) continue;
+    d.path.forEach((s, k) => (s.controls = [...(s.controls ?? []).filter((n) => n !== i), ...(k === to ? [i] : [])]));
+    moved.push(i);
+  }
+  return moved;
+}
 
 export const sheetSteps: Steps = {
   plan: {
     says: "Splitting the plugin into parts",
     async run(w: W) {
       const r = reportOf(w);
-      const a = await w.claude.ask<{ parts: Data["parts"]; names: string[]; controls: ({ control: number } & Pick<ControlPlan, "hemName" | "hemChoices" | "start" | "range">)[] }>({
+      const a = await w.claude.ask<{ parts: Data["parts"]; names: string[]; controls: ({ control: number } & Pick<ControlPlan, "hemName" | "special" | "hemChoices" | "start" | "range">)[] }>({
         system: RULES_FOR_BUILD,
         shared: lines(r),
         question: `Split the audio engine into the parts that have to be built, at most 8, in the order the sound goes through them. Metering counts as a part. For each:
@@ -134,11 +164,12 @@ Also give "names": 5 ideas for what the HEM plugin could be called. Short, easy 
 
 And "controls": one entry for each of these, none left out: ${live(r).map((i) => `C${i + 1}`).join(", ")}.
 - "control": the number, without the letter.
-- "hemName": HEM's own name for it on the screen. One to three plain words a producer gets right away. Never the original's word for it, not even a common one: "Threshold" could become "Trigger Level". Every control gets a different name. This is its only name.
-- "hemChoices": for a menu or a mode, HEM's own name for each choice, as "original = HEM name", split by commas. Plain values such as 2:1 or 24 dB stay as they are. Otherwise "".
+- "special": true only when its maker made up the name, so no other plugin would call it that. False for every normal word: Threshold, Cutoff, Listen, Mix, Input, Output, Pan, Width, Bypass, Attack, Tone and the like. Normal names stay as they are.
+- "hemName": only when "special" is true: our own name for it, one to three plain words that say what it does. Otherwise "".
+- "hemChoices": only for choices in a menu or a mode whose names the maker made up: our own name for each of those, as "original = our name", split by commas. Normal words and values such as Vintage, Soft or 2:1 stay as they are. Otherwise "".
 - "start": only when the report's default is not known: the setting that changes the sound the least while the plugin still works, inside the range. A mix is 100%. When the default is known, or for a meter, "".
 - "range": only when the report's range is not known and the control isn't special to this plugin, such as an amount or a gain: the usual range for a control like that. Otherwise "".`,
-        schema: obj({ parts: arr(obj({ name: str, controls: arr(int), query: str })), names: arr(str), controls: arr(obj({ control: int, hemName: str, hemChoices: str, start: str, range: str })) }),
+        schema: obj({ parts: arr(obj({ name: str, controls: arr(int), query: str })), names: arr(str), controls: arr(obj({ control: int, special: { type: "boolean" }, hemName: str, hemChoices: str, start: str, range: str })) }),
         maxOut: 20_000,
       });
       const parts = a.parts.filter((p) => p.name && p.query).slice(0, 8).map((p) => ({ ...p, controls: p.controls.map((n) => n - 1) }));
@@ -146,29 +177,35 @@ And "controls": one entry for each of these, none left out: ${live(r).map((i) =>
       const names = a.names.map((x) => clean(x, 40)).filter((x) => x && !borrowed(x, r)).slice(0, 5);
       Object.assign(w.data, { names, parts, path: [], built: [], testing: [], unknown: [], plans: r.controls.map(() => ({ hemName: "", build: "", test: "" })), asked: 0 } satisfies Data);
       const mine = new Set(live(r));
-      for (const c of a.controls) if (mine.has(c.control - 1)) Object.assign(w.data.plans[c.control - 1]!, { hemName: clean(c.hemName, 60), hemChoices: clean(c.hemChoices, 600), start: clean(c.start, 60), range: clean(c.range, 80) });
+      for (const c of a.controls) if (mine.has(c.control - 1)) {
+        const own = r.controls[c.control - 1]!;
+        const special = !isNormal(own) && (c.special === true || borrowed(own.name, r));
+        Object.assign(w.data.plans[c.control - 1]!, { hemName: special ? clean(c.hemName, 60) : "", ...(special && { special }), hemChoices: clean(c.hemChoices, 600), start: clean(c.start, 60), range: clean(c.range, 80) });
+      }
+      nameNormal(r, w.data);
       return { step: badNames(r, w.data).length ? "names" : "methods" };
     },
   },
   names: {
-    says: "Giving every control its own name",
+    says: "Finding our own name for the made-up ones",
     async run(w: W) {
       const { data } = w;
       const r = reportOf(w);
       const again = badNames(r, data);
-      // They get one more try. After that Steven picks.
-      if (again.length && !data.renamed) {
-        data.renamed = true;
+      // They get three more tries. After that Steven picks.
+      if (again.length && (data.renamed ?? 0) < 3) {
+        data.renamed = (data.renamed ?? 0) + 1;
         const a = await w.claude.ask<{ names: { control: number; hemName: string }[] }>({
           system: RULES_FOR_BUILD,
           shared: lines(r),
-          question: `These controls need a new HEM name, because they had none, or the last one was the original's own word or was used twice: ${again.map((i) => `C${i + 1}`).join(", ")}.
+          question: `These controls need a new name of our own, because their maker made up the old one, and the last idea was missing, was theirs or was used twice: ${again.map((i) => `C${i + 1}`).join(", ")}.
 "hemName" is one to three plain words a producer gets right away. It can't be the original's word for it, and can't be any of these, which are taken: ${live(r).filter((i) => !again.includes(i)).map((i) => data.plans[i]!.hemName).join(", ") || "none"}.`,
           schema: obj({ names: arr(obj({ control: int, hemName: str })) }),
           maxOut: 6000,
           effort: "low",
         });
         for (const n of a.names) if (again.includes(n.control - 1)) data.plans[n.control - 1]!.hemName = clean(n.hemName, 60);
+        return { step: "names" };
       }
       for (const i of badNames(r, data)) data.plans[i]!.hemName = "";
       return { step: "methods" };
@@ -264,10 +301,11 @@ The signal path and the parts above are final. Plan these controls so they fit t
       const { data, claude } = w;
       const r = reportOf(w);
       const said = saidIn(r);
-      const found = checkSheet({ plugin: r, plans: data.plans, path: data.path, parts: data.built });
+      const found = wrongIn(r, data);
       const turn = (data.checks = (data.checks ?? 0) + 1);
-      // Claude reads the whole sheet once. It only gets a second turn when something is still wrong.
-      if (turn === 1 || (turn === 2 && (found.length || data.unsettled?.length))) {
+      if (turn > 1 && found.length < (data.best?.score ?? Number.POSITIVE_INFINITY)) data.best = { score: found.length, draft: structuredClone({ path: data.path, built: data.built, plans: data.plans, unsettled: data.unsettled ?? [] }) };
+      // Claude reads the whole sheet once, and keeps repairing it while something is still wrong.
+      if (!data.stopped && (turn === 1 || (turn <= TURNS && found.length))) {
         const a = await claude.ask<{ fixes: { where: "path" | "method" | "step" | "build" | "test"; number: number; step: number; text: string }[]; places: { control: number; step: number }[]; unsettled: string[] }>({
           system: RULES_FOR_BUILD,
           shared: lines(r),
@@ -278,14 +316,19 @@ ${live(r).map((i) => `C${i + 1} build: ${data.plans[i]!.build}\nC${i + 1} test: 
 </controls>
 
 This is a finished build sheet. Read all of it and look for places where it disagrees with itself or with the report. Check each control against the settled list, the path, its part, its build line and its test. Look for: a control that sits in two places, two methods for one job, a different range or start, two different dry signals, a meter that reads in two places, a test that would fail when the build line is followed, math that does something at a setting where the report says it does nothing, and a plugin that does nothing when it opens and its main control is moved.
-${[...found, ...(data.unsettled ?? [])].length ? `The app already found these:\n${[...new Set([...found, ...(data.unsettled ?? [])])].map((x) => `- ${x}`).join("\n")}\n` : ""}
+${found.length ? `The app already found these:\n${[...new Set(found)].map((x) => `- ${x}`).join("\n")}\n` : ""}
 Pick one answer for each and rewrite every line that says something else. The settled list always wins.
 - "fixes": only lines that have to change, with the whole new line in "text". "where" is path, method, step, build or test. "number" is the number of the path step, the part or the control. "step" is the step inside a part, or 0.
 - "places": for a control with no place or more than one in the path, the one step it belongs to.
-- "unsettled": what still disagrees and why, in plain words. Empty when nothing does.`,
+- "unsettled": only real contradictions that you could not end by picking one answer, and why, in plain words. Something nobody knows yet is not a contradiction. Empty when nothing disagrees.`,
           schema: obj({ fixes: arr(obj({ where: { type: "string", enum: ["path", "method", "step", "build", "test"] }, number: int, step: int, text: str })), places: arr(obj({ control: int, step: int })), unsettled: arr(str) }),
           maxOut: 24_000,
+        }).catch((e: unknown) => {
+          // The first reading has to happen. After that, a sheet with its mistakes named is better than none.
+          if (turn === 1 || !(e instanceof Trouble) || !["job-cap", "cap", "day-cap"].includes(e.code)) throw e;
+          data.stopped = e.message;
         });
+        if (!a) return { step: "check" };
         const mine = new Set(live(r));
         for (const f of a.fixes) {
           const text = f.where === "test" ? clean(f.text, 900) : noInvented(clean(f.text, 1200), said);
@@ -304,8 +347,12 @@ Pick one answer for each and rewrite every line that says something else. The se
         return { step: "check" };
       }
 
+      if (data.best && data.best.score < found.length) Object.assign(data, data.best.draft);
+      const moved = placeLoose(r, data);
       const all = live(r);
       const missing: string[] = [];
+      if (moved.length) missing.push(`The place in the signal path of ${moved.map((i) => `C${i + 1}`).join(", ")}. The app put ${moved.length === 1 ? "it" : "them"} with the part ${moved.length === 1 ? "it belongs" : "they belong"} to. Check that first.`);
+      if (data.stopped && wrongIn(r, data).length) (data.unsettled ??= []).push(`The repairs had to stop early. ${data.stopped}`);
       const nameless = all.filter((i) => !data.plans[i]!.hemName).map((i) => r.controls[i]!.name);
       if (nameless.length) missing.push(`Our own name for: ${nameless.join(", ")}. Steven has to pick ${nameless.length === 1 ? "one" : "them"}.`);
       const gaps = gapsIn(r);
@@ -314,7 +361,7 @@ Pick one answer for each and rewrite every line that says something else. The se
       for (const p of data.built) if (!p.proofs.length) missing.push(`A published method for "${p.name}". Its build steps are a guess.`);
       const loose = all.filter((i) => !data.built.some((p) => p.controls.includes(i)));
       if (loose.length) missing.push(`Which part drives: ${loose.map((i) => r.controls[i]!.name).join(", ")}. They are screen or setup controls, or Claude didn't place them.`);
-      return { report: { type: "sheet", title: `Build sheet: ${r.title}`, names: data.names, plugin: r, ...unbranded({ plans: data.plans, path: data.path, parts: data.built, testing: data.testing, unknown: data.unknown, unsettled: data.unsettled ?? [] }, r), missing, sources: w.sources.map(({ n, title, url, kind }: Source) => ({ n, title, url, kind })) } satisfies Omit<SheetReport, "date" | "model" | "usd"> };
+      return { report: { type: "sheet", title: `Build sheet: ${r.title}`, names: data.names, plugin: r, ...sheetOf(r, data), missing, sources: w.sources.map(({ n, title, url, kind }: Source) => ({ n, title, url, kind })) } satisfies Omit<SheetReport, "date" | "model" | "usd"> };
     },
   },
 };

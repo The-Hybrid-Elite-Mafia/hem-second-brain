@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Ask, JobView, Report, Usage } from "../src/research/types";
+import { problemsOf } from "../src/research/check";
 import { gapsIn } from "../src/research/gaps";
 import { CLONE_KINDS, type CloneKind, type PluginReport } from "../src/research/types";
 import { Claude } from "./claude";
@@ -161,11 +162,22 @@ export class Desk extends DurableObject<Env> {
       return [ask.text, `${ask.maker} ${ask.text}`, p?.title, `${p?.maker} ${p?.title}`].some((n) => n?.toLowerCase() === want);
     });
   }
-  private sheetOf = (id: string) => this.sql.exec<Row>("SELECT * FROM jobs WHERE type = 'sheet' AND state IN ('waiting', 'working', 'done') ORDER BY created DESC").toArray().find((r) => (JSON.parse(r.ask) as Ask).from === id);
+  private fit = new Map<string, boolean>();
+  /** Whether a finished sheet passes the check. A finished report never changes, so it's worked out once. */
+  private ready(id: string) {
+    if (!this.fit.has(id)) this.fit.set(id, !problemsOf(JSON.parse(this.job(id)!.report!) as Report).length);
+    return this.fit.get(id)!;
+  }
+  /** The sheet that counts for a study: one being made now, else the newest that passes the check, else the newest. */
+  private sheetOf(id: string) {
+    const all = this.sql.exec<Row>("SELECT * FROM jobs WHERE type = 'sheet' AND state IN ('waiting', 'working', 'done') ORDER BY created DESC").toArray().filter((r) => (JSON.parse(r.ask) as Ask).from === id);
+    return all.find((r) => r.state !== "done") ?? all.find((r) => this.ready(r.id)) ?? all[0];
+  }
   private async cloneKnown(r: Row) {
     const sheet = this.sheetOf(r.id) ?? this.sheetNext(r);
     this.markClone(r);
-    if (!sheet) return r.id;
+    // A sheet that fails the check is never handed over as finished. The study's page says so and offers a new one.
+    if (!sheet || (sheet.state === "done" && !this.ready(sheet.id))) return r.id;
     this.markClone(sheet);
     await this.wake();
     return sheet.id;
@@ -264,7 +276,7 @@ export class Desk extends DurableObject<Env> {
     const step = JOBS[r.type].steps[r.step]?.says ?? "";
     return {
       id: r.id, type: r.type, text: ask.maker ? `${ask.maker} ${ask.text}` : ask.text, state: r.state, step: r.state === "waiting" ? "Waiting for its turn" : step, created: r.created, usd: r.cost,
-      ...(ask.from && { from: ask.from }), ...((ask.clone || r.type === "clone") && { clone: true, saved: this.isSaved(r.id) }),
+      ...(ask.from && { from: ask.from }), ...((ask.clone || r.type === "clone") && { clone: true, saved: this.isSaved(r.id) }), ...(r.state === "done" && ["sheet", "clone"].includes(r.type) && { ready: this.ready(r.id) }),
       ...(r.options && r.state === "modules" ? { modules: this.modules(r) } : r.options ? { options: JSON.parse(r.options) } : {}), ...(r.message && { message: r.message }), ...(r.report && { report: JSON.parse(r.report) as Report }),
     };
   }
@@ -277,7 +289,7 @@ export class Desk extends DurableObject<Env> {
         return [t, { usd: r.usd ?? 0, count: r.n }];
       }),
     ) as Usage["average"];
-    return { model: AI.name, month: { usd: u.month, cap: this.money.monthCap(), choices: [...AI.monthChoices], resets: resetDate(Date.now()) }, day: { usd: u.day, cap: this.money.dayCap(), choices: [...AI.dayChoices] }, searches: { used: u.credits, cap: SEARCH.monthCap, today: u.creditsToday, dayCap: SEARCH.dayCap }, average, guess: AI.guess };
+    return { model: AI.name, month: { usd: u.month, cap: this.money.monthCap(), choices: [...AI.monthChoices], resets: resetDate(Date.now()) }, day: { usd: u.day, cap: this.money.dayCap(), choices: [...AI.dayChoices] }, searches: { used: u.credits, cap: SEARCH.monthCap, today: u.creditsToday, dayCap: SEARCH.dayCap }, average, guess: AI.guess, jobCap: AI.jobCap };
   }
 }
 

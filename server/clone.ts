@@ -14,6 +14,7 @@ interface Data {
   features: Feature[];
   dropped: number;
   plan?: ReturnType<typeof tidyPlan>["plan"];
+  asked?: number;
 }
 type W = Work<Data>;
 
@@ -177,6 +178,8 @@ ${only ? `\nThese were left out of the plan. Give build steps only for them, and
         const left = missing(data);
         const more = tidyPlan(await ask(left), n, data.name, data.maker).plan.steps.filter((s) => s.features.some((f) => left.includes(f)));
         data.plan.steps.push(...more);
+        data.asked = (data.asked ?? 0) + 1;
+        if (missing(data).length && data.asked < 3) return { step: "plan" };
       }
       const report: Omit<CloneReport, "date" | "model" | "usd"> = {
         type: "clone", kind: (w.ask.kind ?? "app") as CloneReport["kind"], title: data.name, maker: data.maker, ...(data.product && { product: data.product }), features: data.features, ...data.plan,

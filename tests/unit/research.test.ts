@@ -1,6 +1,7 @@
 // Everything here is made up: the plugins, the companies, the people and the numbers.
 import { describe, expect, it } from "vitest";
 import { copyText, esc, markdownOf } from "../../src/research/markdown";
+import { isNormal, normalNames, renamed } from "../../src/research/names";
 import { changesFor, noteFor, privateParts, relatedNotes, savePlugin, cloneNote, saveClone, saveAnswer, saveProblem, saveSheet } from "../../src/research/save";
 import type { CloneReport, Control, Feature, PluginReport, ProblemReport, Proof, SheetReport } from "../../src/research/types";
 import { costOf, Money, mostFor, type Sql } from "../../server/money";
@@ -166,7 +167,7 @@ const plugin = (more: Partial<PluginReport> = {}): PluginReport => ({
 const problem: ProblemReport = { type: "problem", title: "Squish 7 crackles in Example DAW", date: "2026-12-26", model: "Claude Test 1", usd: 0.1, causes: [], sources: plugin().sources, missing: [], fixes: [{ title: "Raise the buffer", steps: ["Open settings", "Pick 256"], why: "More time", risk: "careful", backup: "", proofs: [{ ...proof("256 fixed it", 2), who: "worked" }] }] };
 const sheet = (p = plugin()): SheetReport => ({
   type: "sheet", title: "x", date: "2026-12-26", model: "Claude Test 1", usd: 0.3, plugin: p, missing: [], sources: [{ n: 1, title: "A paper", url: "https://example.net/paper", kind: "site" }],
-  plans: p.controls.map((c, i) => ({ hemName: `Own ${i + 1}`, build: `drives ${c.name}`, test: `measure ${c.name}` })),
+  plans: p.controls.map((c, i) => ({ hemName: normalNames(p.controls.map((c, i) => ({ c, i }))).get(i)!, build: `drives ${c.name}`, test: `measure ${c.name}` })),
   path: [{ text: "Input to detector", fact: 0, controls: p.controls.map((_, i) => i) }, { text: "Core color", fact: 2, controls: [] }, { text: "Mix at the end", controls: [] }],
   parts: [{ name: "Detector", controls: [0, 1, 2], method: "Smoothed level", steps: ["Do it"], proofs: [{ source: 1, url: "https://example.net/paper", quote: "a smoothed level" }] }, { name: "Color", controls: [3], method: "Waveshaper", steps: ["Shape"], proofs: [] }],
   testing: [{ what: "The shape of the knee.", check: "Sweep it" }], unknown: [{ what: "The feel", check: "Listen on drums" }],
@@ -333,15 +334,16 @@ describe("a sheet that agrees with itself", () => {
   });
   it.each<[string, (s: SheetReport) => void, RegExp]>([
     ["a second name", (s) => s.parts[0]!.steps.push("Own label: 'Hiss Floor'."), /uses the name "Hiss Floor"/],
-    ["the same name twice", (s) => (s.plans[1]!.hemName = "Own 1"), /have the same name/],
     ["a number that got lost", (s) => (s.plans[0]!.build = "It covers (set by testing) to 8 kHz."), /lost a number.*800 Hz to 8 kHz/],
-    ["another range", (s) => (s.plans[0]!.build = "Its range is 500 Hz to 8 kHz."), /says the range of C1 Own 1 is 500 Hz to 8 kHz/],
-    ["another start", (s) => s.parts[0]!.steps.push("C2 starts at -6 dB."), /says C2 Own 2 starts at -6 dB\. It starts at 0 dB/],
-    ["two places", (s) => s.path[1]!.controls!.push(6), /C7 Own 7 sits in more than one place.*steps 1 and 2/],
-    ["no place", (s) => (s.path[0]!.controls = s.path[0]!.controls!.slice(1)), /C1 Own 1 has no place/],
-    ["two dry signals", (s) => (s.parts[1]!.steps.push("Dry is the signal after the input gain and before the cut.")), /C7 Own 7 has two dry signals/],
-    ["two ways to measure", (s) => (s.plans[12]!.build = "Matching by RMS."), /C13 Own 13 measures level two ways/],
-    ["a knee that reaches past zero", (s) => s.parts[0]!.steps.push("Soft knee: if o <= -W/2, cut = 0; in between, cut = s * (o + W/2)^2 / (2*W)."), /soft knee that starts below the threshold.*C2 Own 2 at 0 dB/],
+    ["a normal knob with a made-up name", (s) => (s.plans[1]!.hemName = "Hiss Leash"), /swapped for made-up ones: C2 is Threshold, not Hiss Leash/],
+    ["a control nobody planned", (s) => (s.plans[1]!.build = ""), /C2 Threshold has no build plan/],
+    ["another range", (s) => (s.plans[0]!.build = "Its range is 500 Hz to 8 kHz."), /says the range of C1 Cutoff is 500 Hz to 8 kHz/],
+    ["another start", (s) => s.parts[0]!.steps.push("C2 starts at -6 dB."), /says C2 Threshold starts at -6 dB\. It starts at 0 dB/],
+    ["two places", (s) => s.path[1]!.controls!.push(6), /C7 .*Mix sits in more than one place.*steps 1 and 2/],
+    ["no place", (s) => (s.path[0]!.controls = s.path[0]!.controls!.slice(1)), /C1 Cutoff has no place/],
+    ["two dry signals", (s) => (s.parts[1]!.steps.push("Dry is the signal after the input gain and before the cut.")), /C7 .*Mix has two dry signals/],
+    ["two ways to measure", (s) => (s.plans[12]!.build = "Matching by RMS."), /C13 Match measures level two ways/],
+    ["a knee that reaches past zero", (s) => s.parts[0]!.steps.push("Soft knee: if o <= -W/2, cut = 0; in between, cut = s * (o + W/2)^2 / (2*W)."), /soft knee that starts below the threshold.*C2 Threshold at 0 dB/],
     ["a sidechain nobody found", (s) => (s.path[0]!.text = "Sidechain tap: a copy goes to the detector."), /talks about a sidechain/],
     ["a control that isn't built", (s) => (s.plans[0]!.test = "Compare with C9."), /talks about C9, which isn't on this plugin/],
   ])("finds %s", (_, change, says) => {
@@ -349,16 +351,17 @@ describe("a sheet that agrees with itself", () => {
     expect(found).toHaveLength(1);
     expect(found[0]).toMatch(says);
   });
+  it("finds the same name twice", () => expect(bad((s) => (s.plans[4]!.hemName = "Threshold")).join()).toMatch(/have the same name/));
   it("puts what's wrong at the top of the sheet, and nothing when it's right", () => {
     const s = sheet();
     expect(markdownOf(s)).not.toContain("NOT READY TO BUILD");
-    s.plans[1]!.hemName = "Own 1";
+    s.plans[1]!.hemName = "Threshold";
     expect(markdownOf(s)).toContain("**NOT READY TO BUILD. This sheet disagrees with itself.**");
-    expect(markdownOf({ ...sheet(), unsettled: ["Two things about C1."] })).toContain("- Two things about Own 1 (C1).");
+    expect(markdownOf({ ...sheet(), unsettled: ["Two things about C1."] })).toContain("- Two things about Threshold (C1).");
   });
   it("writes every control with its one name", () => {
     const say = namer(sheet());
-    expect(say("Move C1, then Own 2 (C2) and C3 (Own 3). C99 stays.")).toBe("Move Own 1 (C1), then Own 2 (C2) and Own 3 (C3). C99 stays.");
+    expect(say("Move C1, then Color (C4) and C5 (GR). C99 stays.")).toBe("Move Threshold (C1), then Color (C4) and GR (C5). C99 stays.");
   });
   it("leaves money out, and only talks about a sidechain when there is one", () => {
     const p = plugin();
@@ -375,7 +378,7 @@ describe("a sheet that agrees with itself", () => {
     s.plugin.controls[0]!.proof.quote = "Default: 0, so it does nothing until you turn it.";
     const md = markdownOf(s);
     expect(md).toContain("Part 1, Detector: Side gain doubles at the top. This mapping is a guess.");
-    expect(md).toContain("C1 Own 1 does exactly nothing at 0, like the manual says");
+    expect(md).toContain("C1 Threshold does exactly nothing at 0, like the manual says");
     expect(md).toContain("A fresh copy works");
   });
 });
@@ -404,14 +407,16 @@ describe("a plain question", () => {
 });
 
 describe("the build sheet", () => {
-  it("leads with the HEM name, and keeps the original's word only for looking it up", () => {
+  it("keeps normal names, gives a made-up one ours, and keeps the original's word only for looking it up", () => {
     const s = sheet();
     s.names = ["Made Up Name"];
-    s.plans[0] = { ...s.plans[0]!, hemName: "Trigger Level", hemChoices: "Fat = Warm" };
+    s.plans[3] = { ...s.plans[3]!, hemName: "Warmth", special: true, hemChoices: "Fat = Warm" };
     const md = markdownOf(s);
-    expect(md).toMatch(/- \[ \] \*\*C1\*\* \*\*HEM name: Trigger Level\*\*\n  - HEM names for the choices: Fat = Warm\.\n  - In the original: \*\*Threshold\*\*/);
+    expect(md).toMatch(/- \[ \] \*\*C4\*\* \*\*Warmth\*\* \(our own name, because the maker made up theirs\)\n  - Our names for the choices: Fat = Warm\.\n  - In the original: \*\*Color\*\*/);
+    expect(md).toContain("- [ ] **C1** **Threshold**\n");
+    expect(md).toContain("Only the plugin itself gets a HEM name.");
     s.plans[1]!.hemName = "";
-    expect(markdownOf(s)).toContain("**C2** **HEM name: ask Steven**");
+    expect(markdownOf(s)).toContain("**C2** **Name: ask Steven**");
     expect(md).toContain("Ideas to show Steven: Made Up Name. Nobody has checked");
     expect(md).toContain("No presets. Not theirs, not ours, no preset menu");
   });
@@ -436,7 +441,7 @@ describe("the build sheet", () => {
     expect(md).not.toContain("*Guess*");
   });
   it("has Steven's rules, the parts he asked for and the tests", () => {
-    for (const w of ["Our own name", "no decompiling", "C++23", "No JUCE", "ASIO", "same range as the original, and starts where the original starts", "No dead knobs", "## Remembering the knobs with the song", "## Testing ours against the original", "The shape of the knee. How to set it: Sweep it.", "no fake meters", "## Signal path, in order", "## Modes", "## Meters", "## Latency", "## Sidechain", "## Mono and stereo", "## How to build each part", "Bypass is exact", "Levels match", "No clicks", "No memory grabbed on the audio thread", "## What we can't know from the outside", "ask Steven. Don't pick one yourself", "https://example.net/paper"]) expect(md).toContain(w);
+    for (const w of ["Our own plugin name", "no decompiling", "C++23", "No JUCE", "ASIO", "same range as the original, and starts where the original starts", "No dead knobs", "## Remembering the knobs with the song", "## Testing ours against the original", "The shape of the knee. How to set it: Sweep it.", "no fake meters", "## Signal path, in order", "## Modes", "## Meters", "## Latency", "## Sidechain", "## Mono and stereo", "## How to build each part", "Bypass is exact", "Levels match", "No clicks", "No memory grabbed on the audio thread", "## What we can't know from the outside", "ask Steven. Don't pick one yourself", "https://example.net/paper"]) expect(md).toContain(w);
   });
 });
 
@@ -471,9 +476,12 @@ describe("saving research", () => {
     const v = await start();
     const a = await saveSheet(v, sheet());
     expect(a).toBe("Plugins/Example Audio/Squish 7 - HEM build sheet.md");
-    await saveSheet(v, sheet());
+    const old = v.entries.get(a)!.text;
+    expect(await saveSheet(v, { ...sheet(), usd: 0.77 })).toBe(a);
+    expect(v.entries.get(a)!.text).not.toBe(old);
+    expect(v.notes.filter((e) => /HEM build sheet/.test(e.path))).toHaveLength(1);
     const body = v.entries.get("Plugins/Example Audio/Squish 7.md")!.body;
-    expect(body.match(/^- \[\[Squish 7 - HEM build sheet( 2)?\]\]$/gm)).toHaveLength(2);
+    expect(body.match(/^- \[\[Squish 7 - HEM build sheet( 2)?\]\]$/gm)).toHaveLength(1);
     expect(body.match(/^## HEM build sheets$/gm)).toHaveLength(1);
     expect(v.entries.get(a)!.body).toContain("Made from [[Squish 7]].");
   });
@@ -558,6 +566,29 @@ describe("clones and the private folder", () => {
     expect(await saveClone(v, report, { id: "job-1" })).toBe(path);
     expect(v.notes.filter((e) => e.path.startsWith(PRIVATE)).length).toBe(1);
   });
+  it("puts a new sheet in the old one's note, and keeps the old one as an older version", async () => {
+    const store = memoryStore(templateFiles(new Date()));
+    const kept: string[] = [];
+    const v = new Vault({ ...store, apply: (b) => (kept.push(...(b.snapshots ?? []).map((x) => x.text)), store.apply(b)) });
+    await v.load();
+    await saveClone(v, plugin(), { id: "study" });
+    await v.create("Inbox", "Squish 7 - HEM build sheet", "taken");
+    const path = await saveClone(v, sheet(), { id: "sheet-1", from: "study" });
+    expect(path).toBe(`${PRIVATE}/Squish 7 - HEM build sheet 2.md`);
+    await v.change(path, v.entries.get(path)!.text.replace("not built yet. The download link goes here.", "https://example.com/Setup.exe").replace("drives Threshold", "drives the old way"));
+    const old = v.entries.get(path)!.text;
+    expect(await saveClone(v, sheet(), { id: "sheet-2", from: "study" }, new Date(), ["sheet-1"])).toBe(path);
+    const e = v.entries.get(path)!;
+    expect(v.notes.filter((n) => n.path.startsWith(PRIVATE)).map((n) => n.title).sort()).toEqual(["Squish 7 - HEM build sheet 2", "Squish 7 - study"]);
+    expect([e.fields.research_id, e.fields.ai_access]).toEqual(["sheet-2", "never"]);
+    expect(e.text).toContain("**Finished build:** not built yet");
+    expect(e.text).toContain("**Finished build, from an older sheet:** https://example.com/Setup.exe");
+    expect(e.text).not.toContain("the old way");
+    expect(kept).toContain(old);
+    // The old job was removed from the list: the name finds it. It can be done again and again.
+    expect(await saveClone(v, sheet(), { id: "sheet-3", from: "study" })).toBe(path);
+    expect(v.entries.get(path)!.text.match(/from an older sheet/g)).toHaveLength(1);
+  });
   it("never hands a private note to research, even one marked allow", async () => {
     const v = await start();
     const text = (await v.create("Inbox", "Jotter crackles", "---\ntype: note\nai_access: allow\n---\nJotter crackles loudly"), v.entries.get("Inbox/Jotter crackles.md")!.text);
@@ -577,5 +608,22 @@ describe("clones and the private folder", () => {
     expect(v.allFolders()).toContain(PRIVATE);
     expect(() => v.planFolderMove(PRIVATE, "Open")).toThrow(/keeps its name/);
     await expect(v.removeFolder(PRIVATE)).rejects.toThrow(/can't be deleted/);
+  });
+});
+
+describe("the names on the knobs", () => {
+  const list = (...c: Control[]) => c.map((x, i) => ({ c: x, i }));
+  it("keeps the names every producer knows", () => {
+    const names = normalNames(list(control("Detection cutoff"), control("Threshold"), control("Input gain", { section: "Shared" }), control("Output gain", { section: "Shared" }), control("Mix (component plugin)", { section: "Shared" }), control("Pan"), control("Width"), control("Bypass"), control("Listen")));
+    expect([...names.values()]).toEqual(["Cutoff", "Threshold", "Input", "Output", "Mix", "Pan", "Width", "Bypass", "Listen"]);
+  });
+  it("tells two of the same apart", () => {
+    const names = [...normalNames(list(control("Attack", { section: "Low" }), control("Attack", { section: "High" }), control("Gain"), control("Gain"))).values()];
+    expect(names).toEqual(["Low Attack", "High Attack", "Gain 1", "Gain 2"]);
+  });
+  it("knows a made-up name from a normal one", () => {
+    expect(["Threshold", "Output peak level", "Band 2 Q"].every((n) => isNormal(control(n)))).toBe(true);
+    expect(["Fur", "Turbo Magic"].some((n) => isNormal(control(n)))).toBe(false);
+    expect(renamed([{ c: control("Fur"), i: 0, name: "Warmth" }, { c: control("Input gain"), i: 1, name: "Input" }, { c: control("Mix"), i: 2, name: "Stage Blend" }])).toEqual(["C3 is Mix, not Stage Blend"]);
   });
 });

@@ -110,20 +110,27 @@ try {
 
   const checks = web.claude.map((c) => c.body.messages[0].content.map((x) => x.text).join("")).filter((x) => /This is a finished build sheet/.test(x));
   assert.equal(checks.length, 1, "a clean sheet was checked twice");
+  assert.equal(again.ready, true);
   assert.match(checks[0], /uses the name "Bite"/);
   assert.match(checks[0], /sits in more than one place/);
   assert.deepEqual(sh.unsettled, []);
-  web.messy = true;
-  const mess = (await call.run({ type: "sheet", text: "Squish 7", from: p.id })).report;
-  web.messy = false;
-  assert.deepEqual(mess.unsettled, ["Two dry signals."]);
-  check("contradictions are found and fixed before the sheet is shown, and what can't be fixed is said");
+  const turns = async (messy) => {
+    const before = web.claude.length;
+    web.messy = messy;
+    const j = await call.run({ type: "sheet", text: "Squish 7", from: p.id });
+    web.messy = false;
+    return [j.ready, j.report.unsettled, web.claude.slice(before).filter((c) => /This is a finished build sheet/.test(JSON.stringify(c.body.messages))).length];
+  };
+  assert.deepEqual(await turns(2), [true, [], 3], "it stopped repairing too early");
+  assert.deepEqual(await turns(true), [false, ["Two dry signals."], 4]);
+  check("a sheet that fails is repaired up to 4 times before it's shown, and what can't be fixed is said");
 
   web.skipControl = true;
   const gap = await call.run({ type: "sheet", text: "Squish 7", from: p.id });
   web.skipControl = false;
   assert.equal(gap.report.plugin.controls.length, 4);
   assert.match(gap.report.missing.join(), /A build plan for Threshold/);
+  assert.equal(gap.ready, false);
   assert.equal((await call("/research/start", { type: "sheet", text: "x", from: crypto.randomUUID() })).status, 404);
   check("a control Claude never plans stays on the sheet and is called out");
 
@@ -140,16 +147,14 @@ try {
   check("an unclear name asks, and a name that isn't there says so");
 
   assert.deepEqual(sh.names, ["Made Up Name"], "a name with theirs in it got through");
-  assert.deepEqual(sh.plans.map((x) => x.hemName), ["Trigger Level", "Pressure", "Own name 3", "Own name 4"]);
+  assert.deepEqual(sh.plans.map((x) => x.hemName), ["Threshold", "Ratio", "Reduction", "Mix"]);
   assert.equal(sh.plans[1].start, "2:1");
-  Object.assign(web, { stubborn: true, brand: true });
+  web.brand = true;
   const stub = (await call.run({ type: "sheet", text: "Squish 7", from: p.id })).report;
-  Object.assign(web, { stubborn: false, brand: false });
-  assert.equal(stub.plans[0].hemName, "");
-  assert.match(stub.missing.join(), /Our own name for: Threshold\. Steven has to pick one/);
+  web.brand = false;
   assert.ok(!/squish|example audio/i.test(JSON.stringify([stub.plans, stub.path, stub.parts.map((x) => [x.name, x.method, x.steps])])));
   assert.equal(stub.plans[1].build, "Works like the original for C2");
-  check("every control gets a HEM name of its own, and none of their names get into the plans");
+  check("normal knob names stay normal, and none of their names get into the plans");
 
   const b = await call.run({ type: "plugin", text: "Suite 3" });
   assert.equal(b.state, "modules", b.message);
@@ -160,14 +165,21 @@ try {
   const [gate, echo] = [await call.done(twoIds[0]), await call.done(twoIds[1])];
   assert.deepEqual([gate.state, echo.state], ["done", "done"], gate.message ?? echo.message);
   assert.deepEqual([gate.report.title, echo.report.title], ["Suite 3 Gate", "Suite 3 Echo"]);
-  assert.deepEqual(gate.report.controls.map((c) => [c.name, c.range, c.start]), [["Floor", "-80 dB to 0 dB", "-20 dB"], ["Output", "-60 dB to 10 dB", "0 dB"], ["Hold", "0 ms to 500 ms", "50 ms"]]);
+  assert.deepEqual(gate.report.controls.map((c) => [c.name, c.range, c.start]), [["Hushfold", "-80 dB to 0 dB", "-20 dB"], ["Output", "-60 dB to 10 dB", "0 dB"], ["Hold", "0 ms to 500 ms", "50 ms"]]);
   assert.match(gate.report.controls[0].proof.url, /\/docs\/suite3\/gate\//);
   assert.match(gate.report.controls[1].proof.url, /\/docs\/suite3\/global\//);
   assert.ok(gate.report.controls.every((c) => c.mark === "maker"));
   assert.match(gate.report.manual.url, /gate\/$/);
   assert.deepEqual((await call(`/research/job/${b.id}`)).body.modules.map((m) => m.job), twoIds);
   assert.match(echo.report.missing.join("\n"), /The range of: Time/);
-  assert.equal((await call.run({ type: "sheet", text: "Suite 3 Gate", from: gate.id })).state, "done");
+  const gs = await call.run({ type: "sheet", text: "Suite 3 Gate", from: gate.id });
+  assert.deepEqual(gs.report.plans.map((x) => [x.hemName, Boolean(x.special)]), [["Quiet Depth", true], ["Output", false], ["Hold", false]]);
+  assert.equal(gs.ready, true);
+  web.stubborn = true;
+  const stuck = await call.run({ type: "sheet", text: "Suite 3 Gate", from: gate.id });
+  web.stubborn = false;
+  assert.deepEqual([stuck.ready, stuck.report.plans[0].hemName], [false, ""]);
+  assert.match(stuck.report.missing.join(), /Our own name for: Hushfold\. Steven has to pick one/);
   check("a bundle: every manual page is read, the modules can be ticked, and each gets its own report and sheet");
 
   const direct = await call.run({ type: "plugin", text: "Suite 3 Gate" });
@@ -296,6 +308,29 @@ try {
     const reused = (await call("/research/start", { type: "clone", kind: "plugin", text: "example audio squish 7" })).body.id;
     assert.deepEqual([reused, web.claude.length, (await call(`/research/job/${plain.id}`)).body.clone], [plain.id, before, true]);
     check("a clone of an older report uses that report");
+
+    const sheetOn = async (messy, more) => {
+      web.messy = messy;
+      const j = await call.run({ type: "sheet", text: "Squish 7", from: plain.id, ...more });
+      web.messy = false;
+      return j;
+    };
+    const cloned = async () => {
+      const paid = web.claude.length;
+      const { id } = (await call("/research/start", { type: "clone", kind: "plugin", text: "Squish 7" })).body;
+      assert.equal(web.claude.length, paid, "CLONE spent money");
+      return id;
+    };
+    const bad = await sheetOn(true);
+    assert.deepEqual([bad.state, bad.ready], ["done", false]);
+    assert.equal(await cloned(), plain.id, "a sheet that fails the check was handed over");
+    const row = async (id) => (await list()).find((j) => j.id === id);
+    assert.deepEqual([(await row(bad.id)).ready, (await row(bad.id)).clone], [false, undefined]);
+    const good = await sheetOn(false, { clone: true });
+    assert.deepEqual([good.ready, await cloned()], [true, good.id]);
+    const worse = await sheetOn(true, { clone: true });
+    assert.deepEqual([worse.ready, await cloned()], [false, good.id], "a failed new sheet took a good one's place");
+    check("CLONE never hands over a sheet that fails the check, and a new one can be made from the same study");
   }
 
   for (const b of [{ type: "plugin", text: "" }, { type: "plugin", text: "x".repeat(300) }, { type: "magic", text: "x" }]) assert.equal((await call("/research/start", b)).status, 400);

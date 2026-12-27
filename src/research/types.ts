@@ -86,8 +86,10 @@ export interface ProblemReport extends Finished {
 }
 /** What the HEM version does with one control of the original. */
 export interface ControlPlan {
-  /** Our own name for it. Older sheets don't have one. */
+  /** Its one name on our version. A normal name such as Threshold stays. Older sheets don't have one. */
   hemName?: string;
+  /** The original's name was made up by its maker, so this one is ours. */
+  special?: boolean;
   /** Our own names for the choices in a menu or mode, or empty when there are none. */
   hemChoices?: string;
   /** The usual range, for a shared control whose range nobody gives. */
@@ -174,6 +176,8 @@ export interface JobView {
   type: Ask["type"];
   text: string;
   clone?: boolean;
+  /** For a finished build sheet: false when it fails the check. */
+  ready?: boolean;
   /** A clone that one of his devices has put in the private folder. */
   saved?: boolean;
   /** The research a build sheet belongs to. */
@@ -197,4 +201,6 @@ export interface Usage {
   /** What finished jobs have really cost, on average. */
   average: Record<Ask["type"], { usd: number; count: number }>;
   guess: Record<Ask["type"], string>;
+  /** The most one job may cost. */
+  jobCap: number;
 }

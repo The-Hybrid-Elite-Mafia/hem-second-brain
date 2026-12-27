@@ -208,6 +208,68 @@ try {
   assert.equal(await btn(p, /Suite 3 Gate - (study|HEM)/).count(), 2);
   check("phone: a plugin clone finishes with the app closed, and its study and sheet are both in the private folder, once");
 
+  // An old sheet that fails the check is already in the folder. CLONE says so, and a new one takes its place.
+  const send = (path, body) => p.evaluate(([u, b]) => fetch(`/api/research${u}`, b ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) } : {}).then((r) => r.json()), [path, body]);
+  const run = async (ask) => {
+    const { id } = await send("/start", ask);
+    for (let i = 0; i < 100; i++) {
+      if ((await send(`/job/${id}`)).state === "done") return id;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error("the job never ended");
+  };
+  const study = await run({ type: "plugin", text: "Squish 7" });
+  web.messy = true;
+  const bad = await run({ type: "sheet", text: "Squish 7", from: study, clone: true });
+  web.messy = false;
+  const cloneIt = async () => {
+    await p.goto(`${s.url}#home`);
+    await btn(p, "CLONE").tap();
+    await p.getByRole("group", { name: "What to clone" }).getByRole("button", { name: "Plugin" }).tap();
+    await p.getByRole("textbox", { name: "What to copy the job of" }).fill("Squish 7");
+    await btn(p, "Clone this plugin").tap();
+  };
+  await cloneIt();
+  await p.waitForFunction((id) => location.hash === `#research/${id}`, study);
+  await p.getByRole("alert").filter({ hasText: "fails the check, so it's not ready to build from" }).waitFor();
+  assert.equal(await btn(p, "OPEN MY BUILD SHEET").count(), 0);
+  await btn(p, "MAKE A NEW BUILD SHEET").waitFor();
+  await p.getByText(/Cost: about \$\d\.\d\d, your average so far\..*research you already paid for, and stops at \$2\.00/).waitFor();
+  assert.deepEqual(await small(p), []);
+  assert.equal(await sideways(p), false);
+  await p.screenshot({ path: `${OUT}clone-bad-phone.png` });
+  await btn(p, "OPEN THE OLD BUILD SHEET").tap();
+  await p.waitForFunction((id) => location.hash === `#research/${id}`, bad);
+  await p.getByRole("alert").filter({ hasText: /Not ready to build\. This sheet fails the check in \d+ places?\./ }).waitFor();
+  assert.equal(await sideways(p), false);
+  await p.screenshot({ path: `${OUT}clone-bad-sheet-phone.png` });
+  // The plain one from before is beside the plugin note, so this one gets a number.
+  const NOTE = `#/${FOLDER}/Squish 7 - HEM build sheet 2.md`;
+  await btn(p, "Save in my private folder").tap();
+  await p.waitForFunction((h) => decodeURIComponent(location.hash) === h, NOTE);
+  await p.getByText("NOT READY TO BUILD").first().waitFor();
+  await p.goto(`${s.url}#research/${bad}`);
+  await btn(p, "MAKE A NEW BUILD SHEET").tap();
+  await btn(p, "Make it anyway").tap();
+  await p.waitForFunction((id) => location.hash !== `#research/${id}`, bad);
+  await btn(p, "Open my private note").waitFor({ timeout: 30_000 });
+  assert.equal(await p.getByText("Not ready to build.").count(), 0);
+  await btn(p, "Open my private note").tap();
+  await p.waitForFunction((h) => decodeURIComponent(location.hash) === h, NOTE);
+  assert.equal(await p.getByText("NOT READY TO BUILD").count(), 0);
+  await p.goto(`${s.url}#home`);
+  await btn(p, /Squish 7 - HEM build sheet.*Private Folder/).waitFor();
+  assert.equal(await btn(p, /Squish 7 - HEM build sheet.*Private Folder/).count(), 1);
+  const copies = await p.evaluate(() => new Promise((yes) => { indexedDB.databases().then(async (l) => { const all = []; for (const { name } of l) await new Promise((k) => { const o = indexedDB.open(name); o.onsuccess = () => { const d = o.result; if (!d.objectStoreNames.contains("snapshots")) return k(d.close()); const g = d.transaction("snapshots").objectStore("snapshots").getAll(); g.onsuccess = () => { all.push(...g.result); d.close(); k(); }; }; }); yes(all); }); }));
+  assert.ok(copies.some((x) => x.path === NOTE.slice(2) && x.text.includes("NOT READY TO BUILD")), "the old sheet isn't among the older versions");
+  await p.goto(`${s.url}#research/${bad}`);
+  await btn(p, "OPEN THE NEW BUILD SHEET").waitFor();
+  assert.equal(await btn(p, /private/).count(), 0);
+  await cloneIt();
+  await btn(p, "Open my private note").waitFor();
+  await btn(p, "MAKE A NEW BUILD SHEET").waitFor();
+  check("phone: CLONE says when the old sheet fails, shows the cost of a new one, and the new one takes its place in the private folder");
+
   web.claudeFails = ["slow"];
   await p.goto(`${s.url}#research`);
   await btn(p, "A plugin").tap();

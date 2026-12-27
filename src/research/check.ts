@@ -1,7 +1,8 @@
 // Looks for places where a build sheet disagrees with itself. The server runs it before a sheet is done, and the app runs it again on every sheet it shows.
-import { idleAt, isMeter, leftOff, settingsFor } from "./gaps";
+import { bareName, idleAt, isMeter, leftOff, settingsFor } from "./gaps";
 import { type Amount, amounts } from "./numbers";
-import type { PluginReport, SheetReport } from "./types";
+import { isNormal, renamed } from "./names";
+import type { PluginReport, Report, SheetReport } from "./types";
 
 type Draft = Pick<SheetReport, "plugin" | "plans" | "path" | "parts">;
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -40,16 +41,21 @@ export function checkSheet(r: Draft): string[] {
   const names = new Map<string, string>();
   for (const x of built) {
     const key = plain(x.name);
-    if (!key) out.push(`C${x.i + 1} has no HEM name.`);
+    if (!key) out.push(`C${x.i + 1} has no name.`);
     else if (names.has(key)) out.push(`${call(x)} and ${names.get(key)} have the same name.`);
     else names.set(key, call(x));
   }
+  // The normal name a knob has on the original isn't a second name.
+  const theirs = new Set(built.filter((x) => isNormal(x.c)).flatMap((x) => [plain(x.c.name), plain(bareName(x.c))]));
+  const wrong = renamed(built);
+  if (wrong.length) out.push(`Normal knob names were swapped for made-up ones: ${wrong.join("; ")}.`);
+  for (const x of built) if (!x.plan?.build) out.push(`${call(x)} has no build plan.`);
   const choices = plain(built.map((x) => x.plan?.hemChoices ?? "").join(" "));
   for (const t of texts)
     for (const sentence of t.text.split(/(?<=[.;])\s/))
       if (/\b(?:labels?|labell?ed|names?|named|called)\b/i.test(sentence))
         for (const [, word] of sentence.matchAll(/(?<!\w)['"“‘]([A-Z][^'"“”‘’]{1,30})['"”’](?!\w)/g))
-          if (!names.has(plain(word!)) && !choices.includes(plain(word!))) out.push(`${t.at} uses the name "${word}". No control has that name.`);
+          if (!names.has(plain(word!)) && !theirs.has(plain(word!)) && !choices.includes(plain(word!))) out.push(`${t.at} uses the name "${word}". No control has that name.`);
 
   // Only controls that are on the sheet.
   for (const t of texts) for (const [, n] of t.text.matchAll(/\bC(\d+)\b/g)) if (!byNumber.has(Number(n))) out.push(`${t.at} talks about C${n}, which isn't on this plugin.`);
@@ -113,3 +119,7 @@ export function checkSheet(r: Draft): string[] {
   if (!hasSidechain(r.plugin)) for (const t of texts) if (/\b(?:external |outside )?side-?chain (?:input|in|tap|bus|signal)\b/i.test(t.text)) out.push(`${t.at} talks about a sidechain. The research found none on the original.`);
   return [...new Set(out)].map((s) => s.replace(/^./, (c) => c.toUpperCase()));
 }
+
+/** Everything that has to be fixed before a sheet may be built from. Empty when it's ready. */
+export const problemsOf = (r: Report): string[] =>
+  r.type === "sheet" ? [...checkSheet(r), ...(r.unsettled ?? [])] : r.type === "clone" ? r.features.flatMap((f, i) => (r.steps.some((s) => s.features.includes(i)) ? [] : [`F${i + 1} ${f.name} has no build step.`])) : [];

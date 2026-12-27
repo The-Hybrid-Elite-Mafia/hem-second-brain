@@ -27,7 +27,7 @@
 - The most a call can cost is set aside before it goes out, so nothing can slip past the monthly stop. Steven picks it in Settings: $25, $50 or $75. It starts at $50
 - Research runs on the server in small saved steps, so a locked phone doesn't stop it
 - Only the typed words go to the web search. My Rig and notes go only to Claude, only for problems, and never when marked `ai_access: never`
-- Every control on a build sheet gets a HEM name. The server refuses the original's word, and takes the other company's names out of the plans
+- Knobs on a build sheet keep their normal names, such as Threshold and Mix. Only the plugin gets a HEM name, and only a knob name its maker made up is swapped for one of ours. The other company's names are taken out of the plans
 - A build sheet builds the plugin the way it comes from its maker: same controls, ranges and starts, no presets. What the manual doesn't give is neutral and marked "our choice"
 - Numbers nobody published are never filled in. The server takes made-up ones out of the plan, and the sheet lists them as "set by testing"
 - Numbers the manual gives always stay, however they are spelled
@@ -38,7 +38,9 @@
 - The thin report warning only comes up when a main control has no range. Shared controls such as Mix and Pan get the usual range
 - A build sheet's control list is copied from the report by the app, not written by the AI, so none can go missing
 - Notes in the private folder never go to Claude or the web search, whatever their own setting says. The lock is not a password: whoever can open the app can open the folder
-- A plugin that was already researched is not paid for again when it is cloned. When its report has big gaps, the build sheet waits for a tap
+- A plugin that was already researched is not paid for again when it is cloned. An old build sheet is only reused when it passes the check. A failing one is called that, and MAKE A NEW BUILD SHEET uses the same research, with the cost shown first
+- A new sheet that fails the check is repaired up to 4 times. What is still wrong after that is listed at the top, and it isn't put in the private folder by itself
+- A new sheet goes into the old one's note. The old text is under Older versions of this note
 - A clone is our own version: no code, names, logo, artwork or texts from the original, no way around a login, payment or copy protection, and closed plugins are never opened up. Public source code may be read for ideas, never copied, and every project read is listed
 - A note and a template can have the same name. Links go to the note
 - Logos are locked: the badge is the app icon and opening screen, the flat crown goes next to the name and on the browser tab
@@ -63,7 +65,7 @@
 
 ## Not tested
 - CLONE for an app, website or game with the real Claude and the real web search
-- The 0.7.0 build sheet steps with the real Claude. The check was run on the first real sheet, and found the mistakes Steven found in it
+- The 0.7.0 and 0.9.0 build sheet steps with the real Claude. The check was run on the first real sheet, and found the mistakes Steven found in it
 - How right a report is: three real plugins, every control checked against the manual, still to do
 - Whether a big manual fits in Cloudflare's free computing time. If it doesn't, the search service reads it instead
 - The graph's speed on the real phone

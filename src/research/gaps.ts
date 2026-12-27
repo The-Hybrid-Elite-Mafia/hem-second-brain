@@ -28,7 +28,7 @@ const USUAL_SHARED: typeof USUAL = [
   [/^(?:input|in|input (?:gain|level|trim|volume))$/i, { range: "-24 dB to +24 dB", start: "0 dB" }],
 ];
 /** "Mix (component plugin)" is a Mix. */
-const bareName = (c: Control) => c.name.replace(/\s*\([^)]*\)\s*$/, "").trim();
+export const bareName = (c: Control) => c.name.replace(/\s*\([^)]*\)\s*$/, "").trim();
 const usual = (c: Control, shared: boolean) => [...USUAL, ...(shared ? USUAL_SHARED : [])].find(([re]) => re.test(bareName(c)))?.[1];
 
 /** True for controls that sit around the module, or do the same on every plugin. Everything else is a main control. */

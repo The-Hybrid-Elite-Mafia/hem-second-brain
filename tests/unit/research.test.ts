@@ -7,7 +7,6 @@ import { costOf, Money, mostFor, type Sql } from "../../server/money";
 import { findQuote, hideSerials, kindOf, loneHeadings, manualLinks, manualTree, markFor, mentions, neverMaker, noInvented, numbersFit, pageText, rightPages, type Source } from "../../server/proof";
 import { gapsIn, gapWords, leftOff, missingOf, settingsFor } from "../../src/research/gaps";
 import { finishAnswer } from "../../server/answer";
-import { AI } from "../../server/settings";
 import { splitNote } from "../../src/vault/note";
 import { templateFiles } from "../../src/vault/templates";
 import { Vault } from "../../src/vault/vault";
@@ -88,8 +87,8 @@ function fakeSql() {
     if (q.startsWith("INSERT INTO credits")) return t.credits.push({ id: ++id, at: a[0]!, n: a[1]! }), rows([{ id }]);
     if (q.startsWith("UPDATE spend")) t.spend.find((x) => x.id === a[1])!.usd = a[0]!;
     if (q.startsWith("UPDATE credits")) t.credits.find((x) => x.id === a[1])!.n = a[0]!;
-    if (q.startsWith("INSERT OR REPLACE INTO choice")) t.choice.set("dayCap", a[0]!);
-    if (q.startsWith("SELECT value")) return rows(t.choice.has("dayCap") ? [{ value: t.choice.get("dayCap") }] : []);
+    if (q.startsWith("INSERT OR REPLACE INTO choice")) t.choice.set(String(a[0]), a[1]!);
+    if (q.startsWith("SELECT value")) return rows(t.choice.has(String(a[0])) ? [{ value: t.choice.get(String(a[0])) }] : []);
     return rows([]);
   };
   return { exec } as unknown as Sql;
@@ -105,6 +104,7 @@ describe("the money", () => {
     let now = Date.UTC(2026, 5, 1, 12);
     const m = new Money(fakeSql(), () => now);
     m.setDayCap(25);
+    m.setMonthCap(25);
     for (let i = 0; i < 12; i++) m.settle(m.hold(`j${i}`, 2), 2);
     m.hold("a", 0.6);
     expect(() => m.hold("b", 0.6)).toThrow(/of its \$25\.00/);
@@ -128,7 +128,20 @@ describe("the money", () => {
     m.settleCredits(m.holdCredits(100), 99);
     expect(() => m.holdCredits(2)).toThrow(/Today's stop/);
   });
-  it("has the cap Steven set", () => expect(AI.monthCap).toBe(25));
+  it("starts at the stops Steven set, takes only the listed ones, and obeys a lower pick at once", () => {
+    let date = 1;
+    const m = new Money(fakeSql(), () => Date.UTC(2026, 5, date));
+    expect([m.monthCap(), m.dayCap()]).toEqual([50, 5]);
+    for (const n of [0, 60, 100, 1e9, Number.NaN, -25]) expect(() => m.setMonthCap(n)).toThrow();
+    m.setDayCap(25);
+    for (let i = 0; i < 12; i++, date++) m.settle(m.hold(`j${i}`, 2), 2);
+    m.room(1.5);
+    m.setMonthCap(25);
+    expect(() => m.room(1.5)).toThrow(/of its \$25\.00.*change the monthly stop in Settings/);
+    m.setMonthCap(75);
+    expect(m.monthCap()).toBe(75);
+    expect(m.dayCap()).toBe(25);
+  });
 });
 
 const proof = (quote: string, source = 1): Proof => ({ source, url: `https://example.com/m.pdf#page=${source}`, place: "page 1", quote });

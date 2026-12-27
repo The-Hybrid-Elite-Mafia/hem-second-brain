@@ -22,7 +22,7 @@
 - The AI never decides what is true. It has to give the exact words behind each fact, and the server throws out a fact when those words, or a number in it, aren't on the page
 - The server gives the marks: from the maker only when it's the maker's own site or manual, measured only when someone says they measured it. Users in a maker's own forum are not the maker
 - The model, its prices and every limit are in one file, `server/settings.ts`
-- The most a call can cost is set aside before it goes out, so nothing can slip past the $25 month
+- The most a call can cost is set aside before it goes out, so nothing can slip past the monthly stop. Steven picks it in Settings: $25, $50 or $75. It starts at $50
 - Research runs on the server in small saved steps, so a locked phone doesn't stop it
 - Only the typed words go to the web search. My Rig and notes go only to Claude, only for problems, and never when marked `ai_access: never`
 - Every control on a build sheet gets a HEM name. The server refuses the original's word, and takes the other company's names out of the plans

@@ -527,14 +527,17 @@ export function ResearchPart() {
         <>
           <p>Uses {u.model}. No card, and nothing is ever bought.</p>
           <UsageLine full />
-          <fieldset className="flex flex-wrap items-center gap-2">
-            <legend className="text-quiet">Stop for the day at</legend>
-            {u.day.choices.map((n) => (
-              <button key={n} type="button" aria-pressed={u.day.cap === n} className="min-h-12 min-w-16 rounded-lg border border-line px-4 aria-pressed:border-teal aria-pressed:text-teal" onClick={() => void tryIt(ui, () => research.act(researchApi.dayCap(n)))}>
-                ${n}
-              </button>
-            ))}
-          </fieldset>
+          {([["Stop for the month at", u.month, researchApi.monthCap], ["Stop for the day at", u.day, researchApi.dayCap]] as const).map(([name, x, set]) => (
+            <fieldset key={name} className="flex flex-wrap items-center gap-2">
+              <legend className="text-quiet">{name}</legend>
+              {x.choices.map((n) => (
+                <button key={n} type="button" aria-pressed={x.cap === n} className="min-h-12 min-w-16 rounded-lg border border-line px-4 aria-pressed:border-teal aria-pressed:text-teal" onClick={() => void tryIt(ui, () => research.act(set(n)))}>
+                  ${n}
+                </button>
+              ))}
+            </fieldset>
+          ))}
+          <p className="text-quiet">If you set a spending limit for this app on Anthropic's site, that one counts too. Whichever is lower stops it first.</p>
           <p>
             <a className="cm-link" href="https://platform.claude.com/usage" target="_blank" rel="noreferrer">
               See all your Claude use on Anthropic's site

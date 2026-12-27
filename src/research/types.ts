@@ -158,7 +158,7 @@ export interface JobView {
 }
 export interface Usage {
   model: string;
-  month: { usd: number; cap: number; resets: string };
+  month: { usd: number; cap: number; choices: number[]; resets: string };
   day: { usd: number; cap: number; choices: number[] };
   searches: { used: number; cap: number; today: number; dayCap: number };
   /** What finished jobs have really cost, on average. */

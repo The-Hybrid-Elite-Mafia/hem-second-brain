@@ -44,13 +44,15 @@ export class Money {
   used() {
     return { month: this.sum("usd", "spend", this.monthStart()), day: this.sum("usd", "spend", this.dayStart()), credits: this.sum("n", "credits", this.monthStart()), creditsToday: this.sum("n", "credits", this.dayStart()) };
   }
-  dayCap() {
-    return this.sql.exec<{ value: number }>("SELECT value FROM choice WHERE name = 'dayCap'").toArray()[0]?.value ?? AI.dayCap;
+  private choice = (name: string) => this.sql.exec<{ value: number }>("SELECT value FROM choice WHERE name = ?", name).toArray()[0]?.value;
+  private choose(name: string, n: number, from: readonly number[]) {
+    if (!from.includes(n)) throw new Trouble("bad-request", "That isn't one of the choices.", 400);
+    this.sql.exec("INSERT OR REPLACE INTO choice VALUES (?, ?)", name, n);
   }
-  setDayCap(n: number) {
-    if (!(AI.dayChoices as readonly number[]).includes(n)) throw new Trouble("bad-request", "That isn't one of the choices.", 400);
-    this.sql.exec("INSERT OR REPLACE INTO choice VALUES ('dayCap', ?)", n);
-  }
+  dayCap = () => this.choice("dayCap") ?? AI.dayCap;
+  setDayCap = (n: number) => this.choose("dayCap", n, AI.dayChoices);
+  monthCap = () => this.choice("monthCap") ?? AI.monthCap;
+  setMonthCap = (n: number) => this.choose("monthCap", n, AI.monthChoices);
   ofJob(job: string) {
     return this.sql.exec<{ s: number }>("SELECT coalesce(sum(usd), 0) AS s FROM spend WHERE job = ?", job).one().s;
   }
@@ -58,7 +60,7 @@ export class Money {
   /** Stops with a plain message when this much isn't left. */
   room(usd: number) {
     const u = this.used();
-    if (u.month + usd > AI.monthCap) throw new Trouble("cap", `This app has used ${dollars(u.month)} of its ${dollars(AI.monthCap)} for the month, and this could go past it. It resets on ${resetDate(this.now())}.`, 402);
+    if (u.month + usd > this.monthCap()) throw new Trouble("cap", `This app has used ${dollars(u.month)} of its ${dollars(this.monthCap())} for the month, and this could go past it. It resets on ${resetDate(this.now())}. You can change the monthly stop in Settings.`, 402);
     if (u.day + usd > this.dayCap()) throw new Trouble("day-cap", `This app has used ${dollars(u.day)} today, and this could go past the daily stop of ${dollars(this.dayCap())}. It resets at midnight UTC. You can raise the daily stop in Settings.`, 402);
   }
   hold(job: string, usd: number) {

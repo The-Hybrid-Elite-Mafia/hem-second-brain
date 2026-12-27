@@ -55,6 +55,9 @@ export class Desk extends DurableObject<Env> {
         if (!r) throw new Trouble("not-found", "That research isn't here any more.", 404);
         return this.view(r);
       }
+      case "monthcap":
+        this.money.setMonthCap(Number(b.usd));
+        return this.usage();
       case "daycap":
         this.money.setDayCap(Number(b.usd));
         return this.usage();
@@ -221,7 +224,7 @@ export class Desk extends DurableObject<Env> {
         return [t, { usd: r.usd ?? 0, count: r.n }];
       }),
     ) as Usage["average"];
-    return { model: AI.name, month: { usd: u.month, cap: AI.monthCap, resets: resetDate(Date.now()) }, day: { usd: u.day, cap: this.money.dayCap(), choices: [...AI.dayChoices] }, searches: { used: u.credits, cap: SEARCH.monthCap, today: u.creditsToday, dayCap: SEARCH.dayCap }, average, guess: AI.guess };
+    return { model: AI.name, month: { usd: u.month, cap: this.money.monthCap(), choices: [...AI.monthChoices], resets: resetDate(Date.now()) }, day: { usd: u.day, cap: this.money.dayCap(), choices: [...AI.dayChoices] }, searches: { used: u.credits, cap: SEARCH.monthCap, today: u.creditsToday, dayCap: SEARCH.dayCap }, average, guess: AI.guess };
   }
 }
 

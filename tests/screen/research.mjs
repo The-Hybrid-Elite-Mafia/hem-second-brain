@@ -52,7 +52,7 @@ try {
   const box = p.getByRole("textbox", { name: "Plugin name" });
   await box.waitFor();
   assert.ok(await box.evaluate((e) => e === document.activeElement), "the box isn't ready to type in");
-  await p.getByText("$0.00 of $25.00 used this month").waitFor();
+  await p.getByText("$0.00 of $50.00 used this month").waitFor();
   await p.getByText("Uses Claude Sonnet 5.6.").waitFor();
   assert.deepEqual(await small(p), []);
   await p.screenshot({ path: `${OUT}research-ask-phone.png` });
@@ -215,7 +215,17 @@ try {
   const part = c.getByRole("region", { name: "HEM Research" });
   await part.getByRole("button", { name: "$10" }).click();
   await part.getByText(/of \$10\.00/).waitFor();
-  check("PC: the right panel asks, lists and opens, by mouse and by keyboard, and Settings changes the daily stop");
+  const month = part.getByRole("group", { name: "Stop for the month at" });
+  assert.deepEqual(await month.getByRole("button").allInnerTexts(), ["$25", "$50", "$75"]);
+  assert.equal(await month.getByRole("button", { name: "$50" }).getAttribute("aria-pressed"), "true");
+  await month.getByRole("button", { name: "$75" }).click();
+  await part.getByText(/of \$75\.00 used this month/).waitFor();
+  await c.reload();
+  await part.getByText(/of \$75\.00 used this month/).waitFor();
+  assert.equal(await month.getByRole("button", { name: "$75" }).getAttribute("aria-pressed"), "true");
+  await part.scrollIntoViewIfNeeded();
+  await part.screenshot({ path: `${OUT}research-settings-pc.png` });
+  check("PC: the right panel asks, lists and opens, by mouse and by keyboard, and Settings changes the monthly and daily stops");
 
   await c.evaluate(() => navigator.serviceWorker.ready.then(() => new Promise((r) => (navigator.serviceWorker.controller ? r() : navigator.serviceWorker.addEventListener("controllerchange", r)))));
   const [list] = await Promise.all([c.context().waitForEvent("page"), c.getByRole("link", { name: /Licences/ }).click()]);

@@ -5,8 +5,9 @@ export const AI = {
   effort: "medium",
   /** Dollars per million tokens, from Anthropic's price page on 26 December 2026. */
   price: { in: 2, cacheWrite: 2.5, cacheRead: 0.1, out: 10 },
-  /** Dollars. Steven set the monthly one. */
-  monthCap: 25,
+  /** Dollars. Steven set these, and picks others in Settings. Only the listed choices are ever accepted. */
+  monthCap: 50,
+  monthChoices: [25, 50, 75],
   dayCap: 5,
   dayChoices: [5, 10, 25],
   /** No single job may go past this. */

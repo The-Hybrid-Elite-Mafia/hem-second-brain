@@ -11,6 +11,7 @@ export const researchApi = {
   again: async (id: string) => void (await post("/research/again", { id })),
   stop: async (id: string) => void (await post("/research/stop", { id })),
   remove: async (id: string) => void (await post("/research/remove", { id })),
+  monthCap: async (usd: number) => (await post("/research/monthcap", { usd })).json() as Promise<Usage>,
   dayCap: async (usd: number) => (await post("/research/daycap", { usd })).json() as Promise<Usage>,
 };
 

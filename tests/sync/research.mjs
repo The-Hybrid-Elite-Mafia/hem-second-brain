@@ -76,7 +76,7 @@ try {
   near(p.usd, 5 * EACH);
   const u = (await call("/research/usage")).body;
   near(u.month.usd, 5 * EACH);
-  assert.equal(u.month.cap, 25);
+  assert.deepEqual([u.month.cap, u.day.cap], [50, 5]);
   // Two to find it, five around it, and two pages read in one go.
   assert.equal(u.searches.used, 8);
   near(u.average.plugin.usd, 5 * EACH);
@@ -237,6 +237,9 @@ try {
   for (const b of [{ type: "plugin", text: "" }, { type: "plugin", text: "x".repeat(300) }, { type: "magic", text: "x" }]) assert.equal((await call("/research/start", b)).status, 400);
   assert.equal((await call("/research/daycap", { usd: 1000 })).status, 400);
   assert.equal((await call("/research/daycap", { usd: 10 })).body.day.cap, 10);
+  for (const usd of [100, 0, "x"]) assert.equal((await call("/research/monthcap", { usd })).status, 400);
+  assert.equal((await call("/research/monthcap")).status, 404);
+  assert.deepEqual([(await call("/research/monthcap", { usd: 75 })).body.month.cap, (await call("/research/usage")).body.month.cap], [75, 75]);
   check("odd requests are refused");
 
   // A big made-up bill, so the caps are reached without using real money.
@@ -252,6 +255,7 @@ try {
   const day = await c3("/research/start", { type: "plugin", text: "over the day" });
   assert.deepEqual([day.status, day.body.error], [402, "day-cap"]);
   await c3("/research/daycap", { usd: 25 });
+  await c3("/research/monthcap", { usd: 25 });
   for (let i = 0; i < 12; i++) if ((await c3("/research/start", { type: "plugin", text: `month ${i}` })).status === 402) break;
     else for (const j of (await c3("/research/jobs")).body.filter((x) => ["waiting", "working"].includes(x.state))) await c3.done(j.id);
   const asks = web.claude.length;
